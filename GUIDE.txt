@@ -17,6 +17,11 @@ Une seule fois :
 et les proximités sont inventées : seuls quelques dizaines de vrais mots
 fonctionnent (demeure, villa, toit, cuisine, famille, ville, voiture...).
 
+Pour jouer avec les vrais mots, copier une partie des données de prod
+(lecture seule, après "npx wrangler login" depuis worker/) :
+
+    node dev/pull.mjs
+
 Ensuite, dans deux terminaux :
 
     npm --prefix worker run dev       (API sur http://localhost:8787)
