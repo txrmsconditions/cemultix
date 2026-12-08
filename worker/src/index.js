@@ -331,6 +331,7 @@ async function route(req, env, url, ip) {
         return relay(r);
       }
 
+      const pid = /^[a-f0-9-]{16,64}$/.test(body.pid) ? body.pid : undefined;
       const word = await validateWord(env, body.word);
       const secretR = await roomFetch(env, code, '/secret');
       if (!secretR.ok) throw new HttpError(404, 'Salle introuvable');
@@ -339,7 +340,7 @@ async function route(req, env, url, ip) {
       const neighbors = await getNeighbors(env, secret);
       const result = { ...score(word, secret, neighbors), word };
       const saved = await roomFetch(env, code, '/guess', {
-        word, username, ...result,
+        word, username, pid, ...result,
         closest: result.found ? closestWords(neighbors) : undefined,
       });
       if (!saved.ok) return relay(saved);

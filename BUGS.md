@@ -2,6 +2,14 @@
 
 ## Fixed (December 2026)
 
+Security
+- No real identity: a visible username was enough to send `/heartbeat`, `/guess`,
+  or hint-vote requests as another player in the same room. `pid` (already
+  sent on join) is now checked on every one of those routes.
+- Rate limits were per Worker instance (an in-memory counter), so they were
+  approximate under real traffic. Backed by Cloudflare's native per-account
+  Rate Limiting binding instead.
+
 Scoring
 - A word just outside the top 1000 scored far higher than word #1000.
 - The closest word showed 100 %, like the answer.
@@ -39,9 +47,7 @@ API
 
 ## Open
 
-- No real identity: someone with the room code can send requests under your name.
 - Solo try count and the solo hint delay are trusted from the browser.
-- Rate limits are per server instance, so they are approximate.
 - `pipeline/secrets.txt` is public, has about 50 duplicates, and `os` is ignored (too short).
 - Closing a tab (not reloading) and coming back under the same name takes 20 seconds.
 

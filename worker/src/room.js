@@ -40,6 +40,12 @@ export class RoomDO {
     return this.room.players.find(p => p.username === username);
   }
 
+  // A username alone isn't proof of identity — visible usernames let anyone
+  // claim to be another player. Require the tab id they joined with too.
+  ownsName(username, pid) {
+    return !!username && this.room.members[username] === pid;
+  }
+
   isFull() {
     return this.room.players.length >= this.room.maxPlayers;
   }
@@ -184,7 +190,9 @@ export class RoomDO {
     if (p === '/heartbeat') {
       let changed = this.prunePlayers();
       let pl = this.player(username);
-      if (!pl) {
+      if (pl) {
+        if (!this.ownsName(username, pid)) return ok({ error: 'Pseudo déjà pris dans cette salle' }, 403);
+      } else {
         if (this.isFull()) return ok({ error: 'Salle pleine' }, 403);
         pl = { username };
         this.room.players.push(pl);
@@ -223,7 +231,7 @@ export class RoomDO {
         }, 403);
       }
       this.prunePlayers();
-      if (!this.player(username)) return ok({ error: 'Vous n\'êtes pas dans cette salle' }, 403);
+      if (!this.ownsName(username, pid)) return ok({ error: 'Vous n\'êtes pas dans cette salle' }, 403);
       const { hint } = this.room;
       if (!hint.revealed) {
         hint.proposal ||= { proposer: username, votesYes: [] };
@@ -241,6 +249,7 @@ export class RoomDO {
 
     if (p === '/guess') {
       if (this.room.finished) return ok({ error: 'Partie terminée' }, 409);
+      if (!this.ownsName(username, pid)) return ok({ error: 'Vous n\'êtes pas dans cette salle' }, 403);
       const { word, permille, place, rank, proximity, found, closest } = body;
       // En coop la liste est commune ; en course chacun a la sienne.
       const duplicate = this.room.guesses.some(

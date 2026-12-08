@@ -1152,7 +1152,7 @@ async function guess(){
   try{
     const {ok,data:d}=solo
       ?await api('/api/guess',{word:w,username:S.user,sid:playerId(),tries:S.tries+1})
-      :await api(`/api/room/${room}/guess`,{word:w,username:S.user});
+      :await api(`/api/room/${room}/guess`,{word:w,username:S.user,pid:tabId()});
     if(S.room!==room)return;
     if(!ok){showErr(d.error||'Erreur');return}
     if(solo&&d.date!==S.date){
