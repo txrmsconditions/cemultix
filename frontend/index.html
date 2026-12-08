@@ -172,7 +172,8 @@ main{
 .stats{display:grid;grid-template-columns:repeat(3,1fr);gap:8px;margin-bottom:14px;flex-shrink:0}
 .stb{background:var(--sf);border:1px solid var(--bd);border-radius:var(--r);padding:10px 12px}
 .stl{font-size:.58rem;color:var(--mt);margin-bottom:3px}
-.stv{font-size:1.1rem;font-weight:500}
+.stv{font-size:1.1rem;font-weight:500;white-space:nowrap}
+@media(max-width:420px){.stv{font-size:.9rem}}
 .ginput{display:flex;gap:7px;margin-bottom:6px;flex-shrink:0}
 .gi{flex:1;background:var(--sf);border:1px solid var(--bd);border-radius:var(--r);padding:10px 12px;color:var(--tx);font-family:var(--mono);font-size:.92rem;outline:none;transition:border-color .15s}
 .gi:focus{border-color:var(--gold)}.gi::placeholder{color:var(--dm)}.gi:disabled{opacity:.5}
@@ -986,7 +987,7 @@ function addRow(g,mine,player,key=`w:${g.word}`){
   // En coop, le meilleur essai est celui de l'équipe
   if((mine||S.mode==='coop')&&(!S.best||g.proximity>S.best.proximity||g.found)){
     S.best=g;
-    $('stbest').textContent=`${h.emoji} ${g.permille?progress(g):g.place?`#${g.place}`:''}`.trim();
+    $('stbest').textContent=`${h.emoji} ${g.permille?`${g.permille}‰`:g.place?`#${g.place}`:''}`.trim();
   }
 }
 
