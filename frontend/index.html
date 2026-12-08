@@ -8,7 +8,7 @@
 <meta name="keywords" content="cemantix, multijoueur, cemultix, jeu de mots, sémantique, jeu en ligne, proximité sémantique, coopératif, semantle français">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link href="https://fonts.googleapis.com/css2?family=Fraunces:ital,wght@0,300;0,600;1,300&family=IBM+Plex+Mono:wght@400;500&display=swap" rel="stylesheet">
-<link rel="icon" type="image/x-icon" href="favicon.png">
+<link rel="icon" type="image/png" href="favicon.png">
 <style>
 :root{
   --bg:#0d0d0d;--sf:#161616;--sf2:#1f1f1f;--bd:#2a2a2a;
@@ -153,7 +153,10 @@ footer{
 }
 @media(max-width:720px){
   #game{grid-template-columns:1fr;overflow:auto;padding:0 12px}
-  .sidebar{display:none!important}
+  #game{grid-auto-rows:max-content;align-content:start}
+  .sidebar{padding:12px 0;border-top:1px solid var(--bd);overflow:visible}
+  #game.solo-layout .sidebar{display:none}
+  .feed{max-height:180px}
 }
 main{
   padding:20px 20px 20px 0;border-right:1px solid var(--bd);
@@ -266,6 +269,14 @@ tbody td{padding:7px 7px}
 .fsbv{font-size:1.2rem;font-weight:500}
 .fsbl{font-size:.6rem;color:var(--mt);margin-top:2px}
 .fac{display:flex;gap:8px;justify-content:center;flex-wrap:wrap}
+.fmod{max-height:92vh;overflow-y:auto}
+.fclosest{display:flex;flex-wrap:wrap;gap:4px;justify-content:center;margin-bottom:16px}
+.fclosest:empty{display:none}
+.fclosest span{font-size:.64rem;background:var(--sf2);border-radius:4px;padding:2px 6px}
+.fclosest em{font-style:normal;color:var(--mt)}
+.fct{width:100%;font-size:.6rem;color:var(--mt);margin-bottom:2px}
+.dayinfo{display:none;font-size:.66rem;color:var(--mt);text-align:center;margin-bottom:10px;flex-shrink:0}
+tbody tr.last{outline:1px solid var(--gold);outline-offset:-1px}
 .hmod h2{font-family:var(--serif);font-size:1.25rem;font-weight:600;margin-bottom:14px;color:var(--gold)}
 .hmod p{font-size:.72rem;color:var(--mt);line-height:1.75;margin-bottom:10px}
 .hmod p strong{color:var(--tx)}
@@ -375,9 +386,10 @@ tbody td{padding:7px 7px}
         <span class="inv" id="invite-btn" onclick="copyLink()">🔗 Inviter</span>
       </div>
     </div>
+    <div class="dayinfo" id="dayinfo"></div>
     <div class="stats">
       <div class="stb"><div class="stl">Essais</div><div class="stv" id="stries">0</div></div>
-      <div class="stb"><div class="stl">Meilleur score</div><div class="stv" id="stbest">—</div></div>
+      <div class="stb"><div class="stl">Meilleur essai</div><div class="stv" id="stbest">—</div></div>
       <div class="stb"><div class="stl">Joueurs</div><div class="stv" id="stpl">1</div></div>
     </div>
     <div class="ginput">
@@ -402,10 +414,11 @@ tbody td{padding:7px 7px}
         <div class="hint-note" id="hint-note">En multi: plus de 2/3 des joueurs doivent accepter l'indice.</div>
       </div>
     </div>
+    <button class="btn2" id="result-btn" onclick="reopenResult()" style="display:none;margin-bottom:10px;flex-shrink:0">Voir le résultat</button>
     <div class="slbl">Propositions</div>
     <div class="table-wrap">
       <table>
-        <thead><tr><th>#</th><th>Mot</th><th>Chaleur</th><th style="text-align:right">Score</th></tr></thead>
+        <thead><tr><th>#</th><th>Mot</th><th>Chaleur</th><th style="text-align:right">Progression</th></tr></thead>
         <tbody id="gtbody"></tbody>
       </table>
       <div id="empty" style="color:var(--dm);font-size:.72rem;padding:20px 0;text-align:center">
@@ -417,7 +430,7 @@ tbody td{padding:7px 7px}
   <aside class="sidebar">
     <div class="ssec"><div class="stit">Joueurs</div><div class="plist" id="plist"></div></div>
     <div class="ssec" id="feed-section"><div class="stit">Fil en direct</div>
-      <div class="feed" id="feed"><div style="color:var(--dm);font-size:.67rem">En attente…</div></div>
+      <div class="feed" id="feed"><div class="fempty" style="color:var(--dm);font-size:.67rem">En attente…</div></div>
     </div>
   </aside>
 </div>
@@ -448,8 +461,11 @@ tbody td{padding:7px 7px}
       <div class="fsb"><div class="fsbv" id="fs1">—</div><div class="fsbl" id="fs1l">essais</div></div>
       <div class="fsb"><div class="fsbv" id="fs2">—</div><div class="fsbl" id="fs2l">classement</div></div>
     </div>
+    <div class="fclosest" id="fclosest"></div>
     <div class="fac">
-      <button class="btn2" style="width:auto" onclick="document.getElementById('fov').classList.remove('show')">Fermer</button>
+      <button class="btn" style="width:auto" onclick="share()">Partager</button>
+      <button class="btn2" style="width:auto" onclick="closeResult()">Fermer</button>
+      <button class="btn2" style="width:auto" onclick="goHome()">Accueil</button>
     </div>
   </div>
 </div>
@@ -459,16 +475,17 @@ tbody td{padding:7px 7px}
   <div class="hmod">
     <h2>Comment jouer ?</h2>
     <p>Trouvez le <strong>mot secret</strong> en proposant des mots. La proximité est <strong>sémantique</strong> — deux mots proches partagent des contextes dans des textes, pas forcément le même sens.</p>
-    <p>Chaque essai reçoit un score selon sa distance au mot secret :</p>
+    <p>Les <strong>1000 mots les plus proches</strong> ont une progression de 1 à 1000 ‰ :</p>
     <div class="tchips">
-      <span class="tc" style="color:var(--hot);background:#1a0a06;border:1px solid var(--hot)">Brûlant 🔥 top 10</span>
-      <span class="tc" style="color:var(--warm);background:#1a1206;border:1px solid var(--warm)">Chaud 🥵 top 50</span>
-      <span class="tc" style="color:var(--mild);background:#1a1a06;border:1px solid var(--mild)">Tiède ☕ top 200</span>
-      <span class="tc" style="color:var(--cool);background:#06101a;border:1px solid var(--cool)">Froid 🧊 top 500</span>
-      <span class="tc" style="color:var(--cold);background:#060a1a;border:1px solid var(--cold)">Glacial ❄️ top 1000</span>
-      <span class="tc" style="color:#5a8ab0;background:#06080f;border:1px solid #2a4060">Sibérien 🥶 hors top</span>
+      <span class="tc" style="color:#4caf7d;border:1px solid #4caf7d">🥳 trouvé · 1000 ‰</span>
+      <span class="tc" style="color:#ff3d2e;border:1px solid #ff3d2e">😱 999 ‰</span>
+      <span class="tc" style="color:#e85d30;border:1px solid #e85d30">🔥 990 à 998 ‰</span>
+      <span class="tc" style="color:#f0963a;border:1px solid #f0963a">🥵 900 à 989 ‰</span>
+      <span class="tc" style="color:#e8d44d;border:1px solid #e8d44d">😎 1 à 899 ‰</span>
+      <span class="tc" style="color:#7ec8e3;border:1px solid #7ec8e3">🥶 hors du top 1000</span>
+      <span class="tc" style="color:#5a8ab0;border:1px solid #5a8ab0">🧊 très loin</span>
     </div>
-    <p>Tous les mots affichent un <strong>score de proximité</strong>, même hors top 1000. Cherchez un <strong>nom singulier ou adjectif masculin singulier</strong>.</p>
+    <p>Pour 🥶, le <strong>#rang</strong> indique la place du mot dans la liste : plus il est petit, plus vous êtes près. Cherchez un <strong>nom singulier ou adjectif masculin singulier</strong>.</p>
     <p>Les indices sont disponibles après 1m30. En solo, vous pouvez révéler la catégorie du mot secret. En multijoueur, un vote est lancé et <strong>plus de 2/3 des joueurs actifs</strong> doivent voter oui pour révéler l'indice.</p>
     <p style="color:var(--dm);font-size:.63rem">Les mots hors dictionnaire sont refusés sans compter comme un essai.</p>
     <button class="cbtn" onclick="closeHelp()">Compris !</button>
@@ -479,7 +496,7 @@ tbody td{padding:7px 7px}
   <div class="hmod">
     <h2>Confidentialité &amp; Mentions légales</h2>
     <p><strong>Éditeur</strong><br>Cémultix est un projet personnel open-source développé par txrmsconditions et DyaZz. Ce site n'est pas une entité commerciale.</p>
-    <p><strong>Données collectées</strong><br>Cémultix ne collecte aucune donnée personnelle identifiable. Aucun compte, adresse e-mail ou nom réel n'est requis. En mode solo, un identifiant de session anonyme est stocké dans un cookie (cemSess) pour mémoriser votre score quotidien. Ce cookie expire après 24 heures et ne contient aucune information personnelle.</p>
+    <p><strong>Données collectées</strong><br>Cémultix ne collecte aucune donnée personnelle identifiable. Aucun compte, adresse e-mail ou nom réel n'est requis. En mode solo, un identifiant anonyme et votre partie du jour sont enregistrés dans le stockage local de votre navigateur. L'identifiant ne contient aucune information personnelle et sert à établir le classement quotidien.</p>
     <p><strong>Cloudflare</strong><br>Ce site est intégralement hébergé sur l'infrastructure de Cloudflare, Inc. (Workers, Pages, KV, D1). Cloudflare peut collecter des données techniques à des fins de sécurité et de performance, notamment l'adresse IP et les journaux de requêtes. Ces données sont traitées conformément à la politique de confidentialité de Cloudflare : <a href="https://cloudflare.com/privacypolicy" target="_blank" rel="noopener" style="color:var(--gold)">cloudflare.com/privacypolicy</a>.</p>
     <p><strong>Analytics</strong><br>Cémultix utilise Cloudflare Pages Analytics pour mesurer l'audience de manière anonyme, sans utiliser de cookies ni collecter de données personnelles. Aucun autre outil de tracking tiers n'est utilisé (pas de Google Analytics, pas de pixels publicitaires).</p>
     <p><strong>Pseudonymes</strong><br>Les pseudonymes entrés lors d'une partie multijoueur sont temporairement stockés dans la mémoire du serveur le temps de la partie, puis supprimés automatiquement après 20 minutes d'inactivité. Ils ne sont pas conservés de façon permanente.</p>
@@ -515,15 +532,21 @@ tbody td{padding:7px 7px}
 <div class="toasts" id="toasts"></div>
 
 <script>
+/* ── STOCKAGE LOCAL (peut être bloqué en navigation privée) ──── */
+const store={
+  get(k){try{return JSON.parse(localStorage.getItem(k))}catch{return null}},
+  set(k,v){try{localStorage.setItem(k,JSON.stringify(v))}catch{}},
+};
+
 /* ── FIRST VISIT ─────────────────────────────────────────────── */
 window.addEventListener('DOMContentLoaded',()=>{
-  if(!localStorage.getItem('cemultix_visited')){
+  if(!store.get('cemultix_visited')){
     document.getElementById('hov').classList.add('show');
     // Replace close button with gold styled first-visit button
     const cbtn = document.querySelector('#hov .cbtn');
     cbtn.textContent = "J'ai compris, allons-y !";
     cbtn.style.cssText = 'background:var(--gold);color:#0d0d0d;border:none;border-radius:5px;padding:9px 18px;font-family:var(--mono);font-size:.78rem;font-weight:500;cursor:pointer;margin-top:8px;width:100%';
-    cbtn.onclick = () => { localStorage.setItem('cemultix_visited','1'); closeHelp(); };
+    cbtn.onclick = () => { store.set('cemultix_visited',1); closeHelp(); };
   }
 });
 
@@ -531,253 +554,164 @@ window.addEventListener('DOMContentLoaded',()=>{
 const API = window.location.hostname === 'localhost' || window.location.hostname === '127.0.0.1'
   ? 'http://localhost:8787'
   : 'https://cemantix-api.cemultix.workers.dev';
+const HINT_DELAY_MS = 90_000;
 
 /* ── STATE ───────────────────────────────────────────────────── */
-const S = {
-  mode:'race', room:null, user:null,
-  guesses:[], tries:0, bestRank:null, bestProx:null, found:false,
-  players:[], wnum:null,
-  showOtherWords:true,
-  lastPollTs:0, pollTimer:null, hbTimer:null,
-  lastWinnerEventTs:0,
-  gameStartedAt:null, gameTimer:null,
-  hint:{availableAt:null,revealed:false,category:null,proposal:null,loading:false},
-};
+const freshHint=()=>({availableAt:null,revealed:false,category:null,proposal:null,loading:false});
+const freshState=()=>({
+  room:null, user:null, guesses:[], tries:0, best:null, found:false, busy:false,
+  players:[], wnum:null, date:null,
+  lastPollTs:0, pollTimer:null, hbTimer:null, winnerShown:false,
+  clockOffset:0, gameStartedAt:null, gameTimer:null,
+  feedKeys:new Set(), solo:null, result:null,
+  hint:freshHint(),
+});
+const S = Object.assign({mode:'race'},freshState());
 
 /* ── HELPERS ─────────────────────────────────────────────────── */
+const $=id=>document.getElementById(id);
 const AVC=['#7c4daa','#1976d2','#00897b','#f57f17','#d32f2f','#5d4037','#455a64','#c2185b'];
-const HINT_DELAY_MS = 90_000;
 const avc=n=>{let h=0;for(const c of n)h=(h*31+c.charCodeAt(0))%AVC.length;return AVC[h]};
 const avi=n=>(n||'?')[0].toUpperCase();
+const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+// Même nettoyage que le serveur, sinon on ne reconnaît pas ses propres essais
+const cleanName=s=>String(s||'').replace(/[<>"'&]/g,'').trim().slice(0,20).trim();
 
-// Couleur selon rang ET proximité
-const tc=(r,p)=>{
-  if(r===1)return'#4caf7d';
-  if(r&&r<=10)return'#e85d30';
-  if(r&&r<=50)return'#f0963a';
-  if(r&&r<=200)return'#e8d44d';
-  if(r&&r<=500)return'#7ec8e3';
-  if(r&&r<=1000)return'#4a7fc1';
-  if(p>=0.05)return'#7ec8e3';
-  if(p>=0.02)return'#4a7fc1';
-  if(p>=0.005)return'#3a5a80';
-  return'#2a3a5a';
-};
+function playerId(){
+  let id=store.get('cemultix_id');
+  if(!id){id=crypto.randomUUID();store.set('cemultix_id',id);}
+  return id;
+}
 
-const tn=(r,p)=>{
-  if(r===1)return'Trouvé !';
-  if(r&&r<=10)return'Brûlant 🔥';
-  if(r&&r<=50)return'Chaud 🥵';
-  if(r&&r<=200)return'Tiède ☕';
-  if(r&&r<=500)return'Froid 🧊';
-  if(r&&r<=1000)return'Glacial ❄️';
-  if(p>=0.05)return'Très froid 🌬️';
-  if(p>=0.02)return'Polaire 🐧';
-  if(p>=0.005)return'Sibérien 🥶';
-  return'Sibérien 🥶';
-};
+async function api(path,body){
+  const r=await fetch(`${API}${path}`,body
+    ?{method:'POST',headers:{'Content-Type':'application/json'},credentials:'include',body:JSON.stringify(body)}
+    :{credentials:'include'});
+  const data=await r.json().catch(()=>({}));
+  return {ok:r.ok,status:r.status,data};
+}
 
-// Score unifié 0-100% basé sur la proximité
-// top 1000 : proximity = (1000-idx)/1000 → 0.1% à 99.9%
-// hors top  : proximity = (N-idx)/N * 0.1 → 0% à 10%
-// inconnu   : proximity = 0.0001 → ~0%
-const fmtScore=(rank,prox)=>{
-  if(rank===1)return'100%';
-  const pct=prox*100;
-  if(pct>=10)return`${Number(pct.toFixed(1))}%`;
-  if(pct>=1)return`${Number(pct.toFixed(2))}%`;
-  if(pct>=0.01)return`${Number(pct.toFixed(3))}%`;
-  return`~0%`;
-};
-
-// Largeur de barre : top 1000 → 5-99%, hors top → basé sur proximité 0-5%
-const barPct=(rank,prox)=>{
-  if(rank)return Math.max(5,(1000-rank)/10);
-  if(prox)return Math.max(0.5,prox*50);
-  return 0;
-};
+// Échelle de chaleur de Cémantix : ‰ dans le top 1000, puis froid et glacé
+function heat(g){
+  if(g.found)return{emoji:'🥳',label:'Trouvé',col:'#4caf7d'};
+  const p=g.permille;
+  if(p>=999)return{emoji:'😱',label:'Brûlant',col:'#ff3d2e'};
+  if(p>=990)return{emoji:'🔥',label:'Très chaud',col:'#e85d30'};
+  if(p>=900)return{emoji:'🥵',label:'Chaud',col:'#f0963a'};
+  if(p)return{emoji:'😎',label:'Tiède',col:'#e8d44d'};
+  if(g.place)return{emoji:'🥶',label:'Froid',col:'#7ec8e3'};
+  return{emoji:'🧊',label:'Glacé',col:'#3a5a80'};
+}
+const progress=g=>g.permille?`${g.permille} ‰`:g.place?`#${g.place}`:'—';
+const barPct=g=>g.permille?Math.max(2,g.permille/10):0;
 
 function toast(msg,type){
-  const w=document.getElementById('toasts');
   const el=document.createElement('div');
   el.className=`toast ${type||''}`;el.textContent=msg;
-  w.appendChild(el);setTimeout(()=>el.remove(),3200);
+  $('toasts').appendChild(el);setTimeout(()=>el.remove(),3200);
 }
 function showErr(m){
-  document.getElementById('errmsg').textContent=m;
-  const gi=document.getElementById('ginput');
+  $('errmsg').textContent=m;
+  const gi=$('ginput');
   gi.classList.add('invalid');
   setTimeout(()=>gi.classList.remove('invalid'),400);
 }
-function clearErr(){document.getElementById('errmsg').textContent='';}
-const fmtDuration=ms=>{
-  const t=Math.max(0,Number(ms)||0);
-  const m=String(Math.floor(t/60000)).padStart(2,'0');
-  const s=String(Math.floor((t%60000)/1000)).padStart(2,'0');
-  const ms3=String(t%1000).padStart(3,'0');
-  return `${m}:${s}:${ms3}`;
-};
+function clearErr(){$('errmsg').textContent='';}
 const fmtClock=ms=>{
   const t=Math.max(0,Number(ms)||0);
   const m=String(Math.floor(t/60000)).padStart(2,'0');
   const s=String(Math.floor((t%60000)/1000)).padStart(2,'0');
   return `${m}:${s}`;
 };
-function maskedWord(len){return '*'.repeat(Math.max(1,Math.min(40,Number(len)||4)));}
+const fmtDuration=ms=>`${fmtClock(ms)}:${String(Math.max(0,Number(ms)||0)%1000).padStart(3,'0')}`;
+const maskedWord=len=>'*'.repeat(Math.max(1,Math.min(40,Number(len)||4)));
 function syncRaceOptions(){
-  const show=S.mode==='race';
-  const el=document.getElementById('show-others-wrap');
-  if(el)el.style.display=show?'flex':'none';
+  $('show-others-wrap').style.display=S.mode==='race'?'flex':'none';
 }
-function elapsedMs(){
-  if(!S.gameStartedAt)return 0;
-  return Math.max(0,Date.now()-S.gameStartedAt);
-}
+
+/* ── CHRONO ──────────────────────────────────────────────────── */
+// Les horodatages du serveur sont ramenés à l'horloge de l'appareil
+const toLocal=ts=>ts-S.clockOffset;
+function syncClock(d){if(d.serverTs)S.clockOffset=d.serverTs-Date.now();}
 function stopGameClock(){
   if(S.gameTimer)clearInterval(S.gameTimer);
   S.gameTimer=null;
 }
 function startGameClock(startAt){
   stopGameClock();
-  S.gameStartedAt=Number(startAt)||Date.now();
+  S.gameStartedAt=startAt;
   const tick=()=>{
-    document.getElementById('gtimer').textContent=fmtClock(elapsedMs());
+    $('gtimer').textContent=fmtClock(Date.now()-S.gameStartedAt);
     updateHintUi();
   };
   tick();
   S.gameTimer=setInterval(tick,250);
 }
+
+/* ── INDICE ──────────────────────────────────────────────────── */
 function applyHintState(h){
   if(!h)return;
-  const prevRevealed=!!S.hint.revealed;
-  S.hint.availableAt=h.availableAt||((S.gameStartedAt||Date.now())+HINT_DELAY_MS);
+  const wasRevealed=S.hint.revealed;
+  S.hint.availableAt=h.availableAt;
   S.hint.revealed=!!h.revealed;
   S.hint.category=h.category||null;
   S.hint.proposal=h.proposal||null;
-  if(!prevRevealed&&S.hint.revealed&&S.hint.category){
-    toast(`Indice révélé : ${S.hint.category}`,'ok');
-  }
+  if(!wasRevealed&&S.hint.revealed&&S.hint.category)toast(`Indice révélé : ${S.hint.category}`,'ok');
   updateHintUi();
 }
+const serverHint=h=>h&&({...h,availableAt:toLocal(h.availableAt)});
 function updateHintUi(){
-  const btn=document.getElementById('hint-btn');
-  const status=document.getElementById('hint-status');
-  const cat=document.getElementById('hint-category');
-  const note=document.getElementById('hint-note');
-  if(!btn||!status||!cat||!note)return;
-  const availAt=S.hint.availableAt||(S.gameStartedAt?S.gameStartedAt+HINT_DELAY_MS:null);
-  const remaining=availAt?Math.max(0,Math.ceil((availAt-Date.now())/1000)):90;
-  const ready=remaining<=0;
-  const hintLabel=S.hint.category?`Catégorie : ${S.hint.category}`:'Indice révélé';
-
-  cat.textContent='';
-  cat.style.display='none';
-  note.style.display='none';
-
-  if(S.mode==='solo'){
-    note.textContent='';
-    if(S.hint.revealed){
-      status.textContent='Indice affiché';
-      btn.textContent=hintLabel;
-      btn.disabled=true;
-      return;
-    }
-    if(!ready){
-      status.textContent=`Disponible dans ${fmtClock(remaining*1000)}`;
-      btn.textContent='Indice verrouillé';
-      btn.disabled=true;
-      return;
-    }
-    status.textContent='Disponible';
-    btn.textContent=S.hint.loading?'Chargement...':'Demander un indice';
-    btn.disabled=!!S.hint.loading;
-    return;
-  }
-
-  note.textContent='En multi: plus de 2/3 des joueurs doivent accepter l\'indice.';
-  note.style.display='block';
+  const btn=$('hint-btn'),status=$('hint-status'),note=$('hint-note');
+  const solo=S.mode==='solo';
+  const remaining=S.hint.availableAt?Math.max(0,Math.ceil((S.hint.availableAt-Date.now())/1000)):90;
+  const set=(statusText,btnText,disabled)=>{status.textContent=statusText;btn.textContent=btnText;btn.disabled=disabled;};
+  note.style.display=solo?'none':'block';
 
   if(S.hint.revealed){
-    status.textContent='Indice révélé pour la salle';
-    btn.textContent=hintLabel;
-    btn.disabled=true;
-    return;
+    return set(solo?'Indice affiché':'Indice révélé pour la salle',
+      S.hint.category?`Catégorie : ${S.hint.category}`:'Indice révélé',true);
   }
-  if(!ready){
-    status.textContent=`Disponible dans ${fmtClock(remaining*1000)}`;
-    btn.textContent='Indice verrouillé';
-    btn.disabled=true;
-    return;
+  if(S.found)return set('Partie terminée','Indice',true);
+  if(remaining>0)return set(`Disponible dans ${fmtClock(remaining*1000)}`,'Indice verrouillé',true);
+  const p=S.hint.proposal;
+  if(!solo&&p){
+    return set(`Votes ${p.yesVotes}/${p.totalPlayers} (objectif ${p.needed})`,
+      p.userVoted?'Vote enregistré':'Voter pour l\'indice',p.userVoted||S.hint.loading);
   }
-
-  if(S.hint.proposal){
-    const p=S.hint.proposal;
-    status.textContent=`Votes ${p.yesVotes}/${p.totalPlayers} (objectif ${p.needed})`;
-    if(p.userVoted){
-      btn.textContent='Vote enregistré';
-      btn.disabled=true;
-    }else{
-      btn.textContent='Voter pour l\'indice';
-      btn.disabled=!!S.hint.loading;
-    }
-    return;
-  }
-
-  status.textContent='Disponible';
-  btn.textContent=S.hint.loading?'Envoi...':'Proposer un indice';
-  btn.disabled=!!S.hint.loading;
+  set('Disponible',S.hint.loading?'Chargement...':solo?'Demander un indice':'Proposer un indice',S.hint.loading);
 }
 
 let hintConfirmResolver=null;
 function askHintConfirm(){
   return new Promise(resolve=>{
     hintConfirmResolver=resolve;
-    document.getElementById('hint-confirm-ov').classList.add('show');
+    $('hint-confirm-ov').classList.add('show');
   });
 }
 function closeHintConfirm(ok){
-  const ov=document.getElementById('hint-confirm-ov');
-  ov.classList.remove('show');
-  if(hintConfirmResolver){
-    const resolver=hintConfirmResolver;
-    hintConfirmResolver=null;
-    resolver(!!ok);
-  }
+  $('hint-confirm-ov').classList.remove('show');
+  const resolver=hintConfirmResolver;
+  hintConfirmResolver=null;
+  if(resolver)resolver(!!ok);
 }
 
 async function onHintAction(){
-  if(S.mode==='solo'){
-    const availAt=S.hint.availableAt||(S.gameStartedAt+HINT_DELAY_MS);
-    if(Date.now()<availAt){toast('Indice dispo après 1m30','err');return;}
-    if(S.hint.revealed)return;
-    const ok=await askHintConfirm();
-    if(!ok)return;
-    S.hint.loading=true;updateHintUi();
-    try{
-      const r=await fetch(`${API}/api/hint/solo`,{credentials:'include'});
-      const d=await r.json();
-      if(!r.ok)throw new Error(d.error||'Impossible de récupérer l\'indice');
-      applyHintState({revealed:true,category:d.category,availableAt:availAt});
-    }catch(e){toast(e.message,'err');}
-    finally{S.hint.loading=false;updateHintUi();}
-    return;
-  }
-
-  if(!S.room||S.room==='SOLO')return;
+  const room=S.room;
+  if(!room)return;
+  const solo=room==='SOLO';
+  if(solo&&!await askHintConfirm())return;
   S.hint.loading=true;updateHintUi();
   try{
-    const r=await fetch(`${API}/api/room/${S.room}/hint/propose`,{
-      method:'POST',headers:{'Content-Type':'application/json'},credentials:'include',
-      body:JSON.stringify({username:S.user})
-    });
-    const d=await r.json();
-    if(!r.ok){
-      if(d.secondsRemaining){
-        applyHintState({availableAt:Date.now()+d.secondsRemaining*1000,revealed:false,proposal:null});
-      }
-      throw new Error(d.error||'Action impossible');
+    const {ok,data:d}=solo?await api('/api/hint/solo'):await api(`/api/room/${room}/hint/propose`,{username:S.user});
+    if(S.room!==room)return;
+    if(!ok)throw new Error(d.error||'Action impossible');
+    if(solo){
+      applyHintState({revealed:true,category:d.category,availableAt:S.hint.availableAt});
+      S.solo.hint=d.category;saveSolo();
+    }else{
+      syncClock(d);
+      applyHintState(serverHint(d.hint));
     }
-    if(d.hint)applyHintState(d.hint);
   }catch(e){toast(e.message,'err');}
   finally{S.hint.loading=false;updateHintUi();}
 }
@@ -786,243 +720,289 @@ async function onHintAction(){
 function selMode(el){
   document.querySelectorAll('.card').forEach(c=>c.classList.remove('on'));
   el.classList.add('on'); S.mode=el.dataset.mode;
-  const s=S.mode==='solo';
-  document.getElementById('solo-panel').style.display=s?'block':'none';
-  document.getElementById('multi-panel').style.display=s?'none':'flex';
+  const solo=S.mode==='solo';
+  $('solo-panel').style.display=solo?'block':'none';
+  $('multi-panel').style.display=solo?'none':'flex';
   syncRaceOptions();
 }
 
 /* ── LOBBY ────────────────────────────────────────────────────── */
-async function startSolo(){
-  S.user='Joueur';S.room='SOLO';await initSolo();
+let lobbyBusy=false;
+async function lobbyAction(fn){
+  if(lobbyBusy)return;
+  lobbyBusy=true;
+  try{await fn();}
+  catch(e){toast(e instanceof TypeError?'Erreur réseau, réessayez':e.message,'err');}
+  finally{lobbyBusy=false;}
 }
 
-async function createRoom(){
-  const u=document.getElementById('uname').value.trim();
-  if(!u){toast('Entrez un pseudo','err');return}
-  const mp=+document.getElementById('maxp').value;
-  const showOtherWords=!!document.getElementById('show-others-toggle')?.checked;
-  try{
-    const r=await fetch(`${API}/api/room`,{
-      method:'POST',headers:{'Content-Type':'application/json'},credentials:'include',
-      body:JSON.stringify({username:u,roomName:'Salle',maxPlayers:mp,mode:S.mode,showOtherWords})
-    });
-    const d=await r.json();if(!r.ok)throw new Error(d.error||'Erreur');
-    S.user=u;S.room=d.roomCode;enterGame(d);
-  }catch(e){toast(e.message,'err')}
-}
+const startSolo=()=>lobbyAction(initSolo);
 
-async function joinRoom(){
-  const u=(document.getElementById('uname2').value.trim()||document.getElementById('uname').value.trim());
-  const c=document.getElementById('jcode').value.trim().toUpperCase();
-  if(!u){toast('Entrez un pseudo','err');return}
-  if(!c){toast('Entrez un code','err');return}
-  try{
-    const r=await fetch(`${API}/api/room/${c}/join`,{
-      method:'POST',headers:{'Content-Type':'application/json'},credentials:'include',
-      body:JSON.stringify({username:u})
-    });
-    const d=await r.json();if(!r.ok)throw new Error(d.error||'Introuvable');
-    S.user=u;S.room=c;S.mode=d.mode;enterGame(d);
-  }catch(e){toast(e.message,'err')}
-}
+const createRoom=()=>lobbyAction(async()=>{
+  const u=cleanName($('uname').value);
+  if(!u)throw new Error('Entrez un pseudo');
+  const {ok,data:d}=await api('/api/room',{
+    username:u,maxPlayers:+$('maxp').value,mode:S.mode,showOtherWords:$('show-others-toggle').checked,
+  });
+  if(!ok)throw new Error(d.error||'Erreur');
+  S.user=u;S.room=d.roomCode;enterGame(d);
+});
+
+const joinRoom=()=>lobbyAction(async()=>{
+  const u=cleanName($('uname2').value)||cleanName($('uname').value);
+  const c=$('jcode').value.trim().toUpperCase();
+  if(!u)throw new Error('Entrez un pseudo');
+  if(!/^[A-Z0-9]{4,8}$/.test(c))throw new Error('Entrez un code valide');
+  const {ok,data:d}=await api(`/api/room/${c}/join`,{username:u});
+  if(!ok)throw new Error(d.error||'Salle introuvable');
+  S.user=u;S.room=c;S.mode=d.mode;enterGame(d);
+});
 
 window.addEventListener('DOMContentLoaded',()=>{
+  syncRaceOptions();
+  const onEnter=(id,fn)=>$(id).addEventListener('keydown',e=>{if(e.key==='Enter')fn();});
+  onEnter('uname',()=>$('jcode').value.trim()?joinRoom():createRoom());
+  onEnter('uname2',joinRoom);
+  onEnter('jcode',joinRoom);
   const rc=new URLSearchParams(location.search).get('room');
   if(rc){
-    document.getElementById('jcode').value=rc.toUpperCase();
-    document.getElementById('uname').focus();
-    document.getElementById('uname').placeholder='Votre pseudo pour rejoindre…';
-    toast(`Code ${rc} pré-rempli — entrez votre pseudo`);
+    $('jcode').value=rc.toUpperCase();
+    $('uname').focus();
+    $('uname').placeholder='Votre pseudo pour rejoindre…';
+    toast(`Code ${rc.toUpperCase()} pré-rempli — entrez votre pseudo`);
     history.replaceState(null,'',location.pathname+location.hash);
   }
 });
 
 /* ── ENTER GAME ───────────────────────────────────────────────── */
-function enterGame(d){
-  document.getElementById('lobby-wrap').style.display='none';
-  document.getElementById('game-wrap').style.display='flex';
-  document.getElementById('obadge').style.display='flex';
-  document.getElementById('rcode').textContent=S.room;
-  const ml={race:'⚡ Course',coop:'🤝 Coopératif',solo:'🧘 Solo'};
-  document.getElementById('mdisp').textContent=ml[S.mode]||S.mode;
-  document.getElementById('invite-btn').style.display='';
-  document.getElementById('feed-section').style.display='';
-  document.getElementById('rcode').closest('.rbar').style.display='';
-  document.getElementById('game').classList.remove('solo-layout');
-  S.showOtherWords=d.showOtherWords!==undefined?!!d.showOtherWords:true;
-  S.lastWinnerEventTs=0;
-  S.hint={availableAt:null,revealed:false,category:null,proposal:null,loading:false};
-  startGameClock(d.gameStartedAt||Date.now());
-  applyHintState(d.hint||{availableAt:(d.gameStartedAt||Date.now())+HINT_DELAY_MS,revealed:false,proposal:null});
-  if(d.players)updPlayers(d.players);
-  if(d.wordNumber)S.wnum=d.wordNumber;
-  if(d.guesses&&S.mode==='coop')d.guesses.forEach(g=>addRow(g.word,g.rank,g.proximity,false,g.player,g.found||false,{key:`${g.player}:${g.ts||g.word}`}));
-  startPoll();
-  document.getElementById('ginput').focus();
+function showGame(){
+  const solo=S.mode==='solo';
+  $('lobby-wrap').style.display='none';
+  $('game-wrap').style.display='flex';
+  $('obadge').style.display=solo?'none':'flex';
+  $('mdisp').textContent={race:'⚡ Course',coop:'🤝 Coopératif',solo:'🧘 Solo'}[S.mode];
+  $('rcode').closest('.rbar').style.display=solo?'none':'';
+  $('rcode').textContent=solo?'—':S.room;
+  $('dayinfo').style.display=solo?'block':'none';
+  $('dayinfo').textContent='';
+  $('game').classList.toggle('solo-layout',solo);
 }
 
+function enterGame(d){
+  showGame();
+  syncClock(d);
+  startGameClock(toLocal(d.gameStartedAt));
+  applyHintState(serverHint(d.hint));
+  updPlayers(d.players);
+  (d.guesses||[]).forEach(addRemoteGuess);
+  startPoll();
+  $('ginput').focus();
+}
+
+/* ── SOLO ─────────────────────────────────────────────────────── */
+function saveSolo(){store.set('cemultix_solo',S.solo);}
+
 async function initSolo(){
-  document.getElementById('lobby-wrap').style.display='none';
-  document.getElementById('game-wrap').style.display='flex';
-  document.getElementById('obadge').style.display='flex';
-  document.getElementById('rcode').closest('.rbar').style.display='none';
-  document.getElementById('mdisp').textContent='🧘 Solo';
-  document.getElementById('stpl').textContent='1';
-  document.getElementById('invite-btn').style.display='none';
-  document.getElementById('feed-section').style.display='none';
-  document.getElementById('game').classList.add('solo-layout');
-  S.hint={availableAt:null,revealed:false,category:null,proposal:null,loading:false};
-  startGameClock(Date.now());
-  applyHintState({availableAt:Date.now()+HINT_DELAY_MS,revealed:false,proposal:null});
+  const {ok,data:d}=await api('/api/daily');
+  if(!ok)throw new Error(d.error||'Erreur');
+  S.mode='solo';S.room='SOLO';S.user='Joueur';S.date=d.date;S.wnum=d.wordNumber;
+  const saved=store.get('cemultix_solo');
+  S.solo=saved&&saved.date===d.date?saved:{date:d.date,startedAt:Date.now(),guesses:[],result:null,hint:null};
+  showGame();
+  $('dayinfo').textContent=[
+    `Mot du jour n°${d.wordNumber}`,
+    d.solvers?`trouvé par ${d.solvers} joueur${d.solvers>1?'s':''}`:'',
+    d.yesterday?`hier : ${d.yesterday}`:'',
+  ].filter(Boolean).join(' · ');
   updPlayers([{username:S.user,tries:0,found:false}]);
-  try{const r=await fetch(`${API}/api/daily`,{credentials:'include'});const d=await r.json();S.wnum=d.wordNumber;}catch{}
-  document.getElementById('ginput').focus();
+  S.solo.guesses.forEach(g=>{addRow(g,true,S.user);S.tries++;});
+  $('stries').textContent=S.tries;
+  startGameClock(S.solo.startedAt);
+  applyHintState({availableAt:S.solo.startedAt+HINT_DELAY_MS,revealed:!!S.solo.hint,category:S.solo.hint});
+  if(S.solo.result){
+    S.found=true;
+    stopGameClock();
+    $('gtimer').textContent=fmtClock(S.solo.result.durationMs);
+    showSoloResult();
+  }
+  saveSolo();
+  $('ginput').focus();
 }
 
 /* ── POLLING ──────────────────────────────────────────────────── */
+function stopPoll(){
+  clearInterval(S.pollTimer);clearInterval(S.hbTimer);
+  S.pollTimer=S.hbTimer=null;
+}
 function startPoll(){
-  if(S.room==='SOLO')return;
   S.hbTimer=setInterval(sendHeartbeat,3000);sendHeartbeat();
   S.pollTimer=setInterval(pollState,1500);pollState();
 }
+const inRoom=()=>!!S.room&&S.room!=='SOLO';
 
 async function sendHeartbeat(){
-  if(!S.room||S.room==='SOLO')return;
-  try{await fetch(`${API}/api/room/${S.room}/heartbeat`,{
-    method:'POST',headers:{'Content-Type':'application/json'},credentials:'include',
-    body:JSON.stringify({username:S.user})
-  });}catch{}
+  if(!inRoom())return;
+  const room=S.room;
+  try{
+    const {status,data}=await api(`/api/room/${room}/heartbeat`,{username:S.user});
+    if(S.room===room&&status===403){toast(data.error,'err');goHome();}
+  }catch{}
 }
+// Les navigateurs ralentissent les onglets cachés : on se signale au retour
+document.addEventListener('visibilitychange',()=>{if(!document.hidden&&S.hbTimer){sendHeartbeat();pollState();}});
 
 async function pollState(){
-  if(!S.room||S.room==='SOLO')return;
+  if(!inRoom())return;
+  const room=S.room;
   try{
-    const u=encodeURIComponent(S.user||'');
-    const r=await fetch(`${API}/api/room/${S.room}/state?since=${S.lastPollTs}&user=${u}`,{credentials:'include'});
-    if(!r.ok)return;
-    const d=await r.json();if(d.error)return;
-    if(d.serverTs)S.lastPollTs=d.serverTs;
-    if(d.gameStartedAt&&!S.gameStartedAt)startGameClock(d.gameStartedAt);
-    if(d.showOtherWords!==undefined)S.showOtherWords=!!d.showOtherWords;
-    if(d.hint)applyHintState(d.hint);
-    if(d.players)updPlayers(d.players);
-    if(d.guesses&&d.guesses.length>0){
-      d.guesses.forEach(g=>{
-        const mine=g.player===S.user;
-        const key=g.word?`w:${g.word}`:`h:${g.player}:${g.ts||Math.random()}`;
-        const hasMaskedWord=!g.word||/^\*+$/.test(g.word);
-        if(S.mode==='race'&&mine&&hasMaskedWord)return;
-        const displayWord=g.word||maskedWord(g.wordLength);
-        if(S.mode==='coop'||!mine)addRow(displayWord,g.rank,g.proximity,mine,g.player,g.found||false,{hidden:!!g.hidden,key});
-        addFeed(displayWord,g.rank,g.proximity,g.player,false);
-      });
+    const {ok,status,data:d}=await api(`/api/room/${room}/state?since=${S.lastPollTs}&user=${encodeURIComponent(S.user)}`);
+    if(S.room!==room)return; // réponse d'une salle qu'on a quittée
+    if(status===404){
+      stopPoll();stopGameClock();lockInput('Salle expirée');
+      toast('Cette salle n\'existe plus','err');
+      return;
     }
-    if(d.winnerEvent&&d.winnerEvent.ts&&d.winnerEvent.ts>S.lastWinnerEventTs){
-      S.lastWinnerEventTs=d.winnerEvent.ts;
-      stopGameClock();
-      showWinnerEvent(d.winnerEvent);
-    }
+    if(!ok)return;
+    syncClock(d);
+    applyHintState(serverHint(d.hint));
+    updPlayers(d.players);
+    d.guesses.forEach(g=>{
+      addRemoteGuess(g);
+      S.lastPollTs=Math.max(S.lastPollTs,g.ts);
+    });
+    if(d.winnerEvent&&!S.winnerShown)showWinnerEvent(d.winnerEvent);
   }catch{}
 }
 
+// En coop la liste est commune ; en course, les essais des autres sont à part
+const rowKey=(word,mine)=>S.mode==='coop'||mine?`w:${word}`:null;
+function addRemoteGuess(g){
+  const mine=g.player===S.user;
+  const shown={...g,word:g.word||maskedWord(g.wordLength)};
+  addRow(shown,mine,g.player,rowKey(shown.word,mine)||`o:${g.player}:${g.ts}`);
+  if(S.mode!=='solo')addFeed(shown,g.player);
+}
+
 /* ── GUESS ────────────────────────────────────────────────────── */
+function lockInput(msg){
+  $('ginput').disabled=true;
+  $('ginput').placeholder=msg;
+  document.querySelector('.gbtn').disabled=true;
+}
+function unlockInput(){
+  $('ginput').disabled=false;
+  $('ginput').placeholder='Entrez un mot…';
+  document.querySelector('.gbtn').disabled=false;
+}
+function findRow(key){
+  return [...$('gtbody').rows].find(r=>r.dataset.key===key);
+}
+function alreadyTried(word){
+  const row=findRow(`w:${word}`);
+  if(!row)return false;
+  showErr(`« ${word} » a déjà été proposé`);
+  row.scrollIntoView({block:'nearest'});
+  markLast(row);
+  return true;
+}
+
 async function guess(){
-  if(S.found)return;
-  const inp=document.getElementById('ginput');
+  if(S.found||S.busy||!S.room)return;
+  const inp=$('ginput');
   const w=inp.value.trim().toLowerCase().normalize('NFC');
   if(!w)return;
   if(/\s/.test(w)){showErr('Un seul mot à la fois');return}
-  inp.disabled=true;document.querySelector('.gbtn').disabled=true;clearErr();
+  clearErr();
+  if(alreadyTried(w)){inp.value='';return}
+  const room=S.room,solo=room==='SOLO';
+  S.busy=true;
+  document.querySelector('.gbtn').disabled=true;
   try{
-    const ep=S.room==='SOLO'?`${API}/api/guess`:`${API}/api/room/${S.room}/guess`;
-    const r=await fetch(ep,{
-      method:'POST',headers:{'Content-Type':'application/json'},credentials:'include',
-      body:JSON.stringify({word:w,username:S.user})
-    });
-    const d=await r.json();
-    if(!r.ok){showErr(d.error||'Erreur');return}
-    S.tries++;document.getElementById('stries').textContent=S.tries;inp.value='';
-    const{rank,proximity,found}=d;
-    if(S.mode!=='coop')addRow(w,rank,proximity,true,S.user,found);
-    if(S.mode==='race')addFeed(w,rank,proximity,S.user,found);
-    if(S.bestProx===null||proximity>S.bestProx){
-      S.bestProx=proximity;
-      S.bestRank=rank||null;
-      document.getElementById('stbest').textContent=fmtScore(S.bestRank,S.bestProx);
+    const {ok,data:d}=solo
+      ?await api('/api/guess',{word:w,username:S.user,sid:playerId(),tries:S.tries+1})
+      :await api(`/api/room/${room}/guess`,{word:w,username:S.user});
+    if(S.room!==room)return;
+    if(!ok){showErr(d.error||'Erreur');return}
+    if(solo&&d.date!==S.date){
+      goHome();
+      toast('Un nouveau mot du jour est arrivé !','ok');
+      return;
     }
-    if(found){
+    inp.value='';
+    if(alreadyTried(d.word)||d.duplicate)return;
+    S.tries++;$('stries').textContent=S.tries;
+    addRow(d,true,S.user);
+    if(!solo)addFeed(d,S.user);
+    if(solo){
+      const {word,permille,place,rank,proximity,found}=d;
+      S.solo.guesses.push({word,permille,place,rank,proximity,found});
+      if(found){
+        S.solo.result={word,globalRank:d.globalRank,closest:d.closest,tries:S.tries,durationMs:Date.now()-S.gameStartedAt};
+      }
+      saveSolo();
+    }
+    if(d.found){
       S.found=true;
       stopGameClock();
-      if(S.room==='SOLO')showFound(w,d.globalRank);
-      else disableInput('Mot trouvé !');
+      lockInput('Mot trouvé !');
+      if(solo)showSoloResult();
     }
-  }catch(e){showErr('Erreur réseau — le serveur est-il lancé ?')}
-  finally{inp.disabled=false;document.querySelector('.gbtn').disabled=false;inp.focus()}
+  }catch(e){showErr('Erreur réseau, réessayez')}
+  finally{
+    S.busy=false;
+    if(S.room===room&&!S.found){
+      document.querySelector('.gbtn').disabled=inp.disabled;
+      inp.focus();
+    }
+  }
 }
 
 /* ── TABLE ────────────────────────────────────────────────────── */
-function addRow(word,rank,proximity,mine,player,found=false){
-  const tb=document.getElementById('gtbody');
-  document.getElementById('empty').style.display='none';
-  const opts=arguments[6]||{};
-  const rowKey=opts.key||`w:${word}`;
-  const exists=[...tb.querySelectorAll('tr')].find(r=>r.dataset.key===rowKey);
-  if(exists)return;
-  const col=tc(rank,proximity);
-  const pct=barPct(rank,proximity);
-  const score=fmtScore(rank,proximity);
+function markLast(tr){
+  $('gtbody').querySelector('tr.last')?.classList.remove('last');
+  tr.classList.add('last');
+}
+function addRow(g,mine,player,key=`w:${g.word}`){
+  if(findRow(key))return;
+  const tb=$('gtbody');
+  $('empty').style.display='none';
+  const h=heat(g);
   const tr=document.createElement('tr');
-  if(rank===1)tr.classList.add('frow');
-  tr.dataset.key=rowKey;
-  tr.innerHTML=`<td class="rnum">${tb.children.length+1}</td>
-<td class="wc${mine?'':' other'}" data-w="${word}">${word}${!mine?`<span class="who">${player||''}</span>`:''}</td>
-<td>${found
-  ?`<span class="fbadge">✓ Trouvé !</span>`
-  :rank===1
-    ?`<span class="tlbl" style="color:var(--hot);background:#2a0a0618;border:1px solid var(--hot);font-size:.61rem">🔥 Très proche !</span>`
-    :`<span class="tlbl" style="color:${col};background:${col}18;border:1px solid ${col}44">${tn(rank,proximity)}</span>`
-}</td>
+  if(g.found)tr.classList.add('frow');
+  tr.dataset.key=key;
+  tr.dataset.sort=g.found?2:g.proximity||0;
+  // Nº = ordre des propositions, comme Cémantix
+  tr.innerHTML=`<td class="rnum">${tb.rows.length+1}</td>
+<td class="wc${mine?'':' other'}">${esc(g.word)}${!mine?`<span class="who">${esc(player)}</span>`:''}</td>
+<td><span class="tlbl" style="color:${h.col};background:${h.col}18;border:1px solid ${h.col}44">${h.emoji} ${h.label}</span></td>
 <td><div class="pbar-w">
-  <div class="pbar"><div class="pbar-f" style="width:${pct}%;background:${col}"></div></div>
-  <span class="pnum" style="color:${col}">${score}</span>
+  <div class="pbar"><div class="pbar-f" style="width:${barPct(g)}%;background:${h.col}"></div></div>
+  <span class="pnum" style="color:${h.col}">${progress(g)}</span>
 </div></td>`;
-  // Tri : found en tête, puis rang croissant, puis proximité décroissante
-  tr.dataset.rank=rank||'';
-  tr.dataset.prox=proximity||0;
-  tr.dataset.found=(found||rank===1)?'1':'';
-  const rows=[...tb.querySelectorAll('tr')];
-  const ins=rows.find(r=>{
-    const rFound=r.dataset.found==='1';
-    const rRank=r.dataset.rank?+r.dataset.rank:null;
-    const rProx=+r.dataset.prox||0;
-    // Le mot trouvé passe toujours en premier
-    if(found&&!rFound)return true;
-    if(!found&&rFound)return false;
-    // Sinon tri par rang puis proximité
-    if(rank&&rRank)return rank<rRank;
-    if(rank&&!rRank)return true;
-    if(!rank&&rRank)return false;
-    return proximity>rProx;
-  });
-  if(ins)tb.insertBefore(tr,ins);else tb.appendChild(tr);
-  [...tb.querySelectorAll('tr')].forEach((r,i)=>r.querySelector('.rnum').textContent=i+1);
-  S.guesses.push({word,rank,proximity,mine,player});
+  const next=[...tb.rows].find(r=>+tr.dataset.sort>+r.dataset.sort);
+  tb.insertBefore(tr,next||null);
+  if(mine)markLast(tr);
+  S.guesses.push({...g,mine,player});
+  // En coop, le meilleur essai est celui de l'équipe
+  if((mine||S.mode==='coop')&&(!S.best||g.proximity>S.best.proximity||g.found)){
+    S.best=g;
+    $('stbest').textContent=`${h.emoji} ${g.permille?progress(g):g.place?`#${g.place}`:''}`.trim();
+  }
 }
 
 /* ── FEED ─────────────────────────────────────────────────────── */
-function addFeed(word,rank,prox,player,isFound){
-  const f=document.getElementById('feed');
-  const emp=f.querySelector('div[style]');if(emp)emp.remove();
-  const already=[...f.querySelectorAll('.fw')].find(el=>el.textContent===word&&el.closest('.fi')?.dataset?.player===player);
-  if(already)return;
+function addFeed(g,player){
+  const key=`${player}:${g.hidden?g.ts:g.word}`;
+  if(S.feedKeys.has(key))return;
+  S.feedKeys.add(key);
+  const f=$('feed');
+  f.querySelector('.fempty')?.remove();
   const el=document.createElement('div');
-  el.className='fi'+(isFound?' ff':'');
-  el.dataset.player=player;
-  const col=tc(rank,prox);
-  const score=fmtScore(rank,prox);
-  if(isFound)el.innerHTML=`<strong style="color:var(--ok)">${player}</strong> a trouvé <strong class="fw" style="color:var(--gold)">${word}</strong> 🎉`;
-  else el.innerHTML=`<strong>${player}</strong> — <span class="fw">${word}</span> <span style="color:${col};font-size:.6rem">${score}</span>`;
+  el.className='fi'+(g.found?' ff':'');
+  const h=heat(g);
+  el.innerHTML=g.found
+    ?`<strong style="color:var(--ok)">${esc(player)}</strong> a trouvé le mot 🎉`
+    :`<strong>${esc(player)}</strong> — <span class="fw">${esc(g.word)}</span> <span style="color:${h.col};font-size:.6rem">${h.emoji} ${progress(g)}</span>`;
   f.insertBefore(el,f.firstChild);
   while(f.children.length>20)f.removeChild(f.lastChild);
 }
@@ -1030,94 +1010,86 @@ function addFeed(word,rank,prox,player,isFound){
 /* ── PLAYERS ──────────────────────────────────────────────────── */
 function updPlayers(ps){
   S.players=ps;
-  const l=document.getElementById('plist');l.innerHTML='';
+  const l=$('plist');l.innerHTML='';
   ps.forEach(p=>{
     const col=avc(p.username);const d=document.createElement('div');d.className='pi';
-    d.innerHTML=`<div class="av" style="background:${col}20;color:${col};border:1px solid ${col}44">${avi(p.username)}</div>
-<div class="pm"><div class="pname">${p.username}${p.username===S.user?' <span style="color:var(--dm);font-size:.58rem">(vous)</span>':''}</div>
+    d.innerHTML=`<div class="av" style="background:${col}20;color:${col};border:1px solid ${col}44">${esc(avi(p.username))}</div>
+<div class="pm"><div class="pname">${esc(p.username)}${p.username===S.user?' <span style="color:var(--dm);font-size:.58rem">(vous)</span>':''}</div>
 <div class="pstat">${p.found?'✓ Trouvé !':p.tries?`${p.tries} essai${p.tries>1?'s':''}`:'En attente…'}</div></div>
 ${p.found?'<span style="color:var(--ok)">🏆</span>':''}`;
     l.appendChild(d);
   });
-  document.getElementById('ocnt').textContent=ps.length;
-  document.getElementById('stpl').textContent=ps.length;
+  $('ocnt').textContent=ps.length;
+  $('stpl').textContent=ps.length;
 }
 
 /* ── FOUND ────────────────────────────────────────────────────── */
-function showFound(word,gr){
-  stopGameClock();
-  document.getElementById('fword').textContent=word;
-  document.getElementById('femo').textContent=S.tries<20?'🚀':S.tries<50?'🎉':'😅';
-  document.getElementById('fsub').textContent=`Bravo ! ${S.tries} essai${S.tries>1?'s':''} pour trouver « ${word} ».`;
-  document.getElementById('fs1').textContent=S.tries;
-  document.getElementById('fs2').textContent=gr?`#${gr}`:'—';
-  document.getElementById('fs1l').textContent='essais';
-  document.getElementById('fs2l').textContent='classement';
-  document.getElementById('fov').classList.add('show');
-  disableInput('Mot trouvé !');
+function showResult({emoji,word,text,stats,closest}){
+  $('femo').textContent=emoji;
+  $('fword').textContent=word;
+  $('fsub').textContent=text;
+  [[$('fs1'),$('fs1l')],[$('fs2'),$('fs2l')]].forEach(([v,l],i)=>{v.textContent=stats[i][0];l.textContent=stats[i][1];});
+  $('fclosest').innerHTML=closest?.length
+    ?`<div class="fct">Les mots les plus proches</div>`+closest.map((w,i)=>`<span>${esc(w)} <em>${999-i}‰</em></span>`).join('')
+    :'';
+  $('fov').classList.add('show');
+  $('result-btn').style.display='';
+}
+const closeResult=()=>$('fov').classList.remove('show');
+const reopenResult=()=>$('fov').classList.add('show');
+
+function showSoloResult(){
+  const r=S.solo.result;
+  S.result={tries:r.tries,rank:r.globalRank};
+  lockInput('Mot trouvé !');
+  showResult({
+    emoji:'🥳',word:r.word,closest:r.closest,
+    text:`Bravo ! ${r.tries} essai${r.tries>1?'s':''} pour trouver « ${r.word} ». Revenez demain pour un nouveau mot.`,
+    stats:[[r.tries,'essais'],[r.globalRank?`#${r.globalRank}`:'—','arrivée du jour']],
+  });
 }
 function showWinnerEvent(evt){
-  if(!evt)return;
-  stopGameClock();
-  const word=evt.word||'—';
-  const t=fmtDuration(evt.durationMs);
+  S.winnerShown=true;
   S.found=true;
-  document.getElementById('fword').textContent=word;
-  document.getElementById('femo').textContent='🏆';
-  if(evt.mode==='coop'){
-    document.getElementById('fsub').textContent=`${evt.winner} a trouvé le mot « ${word} » ! L'équipe a réussi en ${evt.totalGuesses} essai${evt.totalGuesses>1?'s':''}.`;
-    document.getElementById('fs1').textContent=evt.totalGuesses;
-    document.getElementById('fs2').textContent=t;
-    document.getElementById('fs1l').textContent='essais équipe';
-    document.getElementById('fs2l').textContent='temps';
-  }else{
-    document.getElementById('fsub').textContent=`${evt.winner} a trouvé le mot « ${word} » en ${t} !`;
-    document.getElementById('fs1').textContent=t;
-    document.getElementById('fs2').textContent=evt.totalGuesses;
-    document.getElementById('fs1l').textContent='temps';
-    document.getElementById('fs2l').textContent='essais salle';
-  }
-  document.getElementById('fov').classList.add('show');
-  disableInput(evt.mode==='race'?`${evt.winner} a gagné`:'Mot trouvé !');
+  stopGameClock();
+  const t=fmtDuration(evt.durationMs);
+  const coop=evt.mode==='coop';
+  S.result={tries:S.tries,winner:evt.winner};
+  showResult({
+    emoji:'🏆',word:evt.word,closest:evt.closest,
+    text:coop
+      ?`${evt.winner} a trouvé le mot « ${evt.word} » ! L'équipe a réussi en ${evt.totalGuesses} essai${evt.totalGuesses>1?'s':''}.`
+      :`${evt.winner} a trouvé le mot « ${evt.word} » en ${t} !`,
+    stats:coop?[[evt.totalGuesses,'essais équipe'],[t,'temps']]:[[t,'temps'],[evt.totalGuesses,'essais salle']],
+  });
+  lockInput(coop?'Mot trouvé !':`${evt.winner} a gagné`);
   toast(`🏆 ${evt.winner} a trouvé le mot !`,'ok');
-}
-function disableInput(msg){
-  document.getElementById('ginput').disabled=true;
-  document.getElementById('ginput').placeholder=msg;
-  document.querySelector('.gbtn').disabled=true;
 }
 
 /* ── NAVIGATION ───────────────────────────────────────────────── */
 function goHome(){
-  if(S.pollTimer)clearInterval(S.pollTimer);
-  if(S.hbTimer)clearInterval(S.hbTimer);
+  stopPoll();
   stopGameClock();
-  S.room=null;S.user=null;S.guesses=[];S.tries=0;
-  S.bestRank=null;S.bestProx=null;S.found=false;S.players=[];S.lastPollTs=0;
-  S.lastWinnerEventTs=0;
-  S.showOtherWords=true;
-  S.gameStartedAt=null;
-  S.hint={availableAt:null,revealed:false,category:null,proposal:null,loading:false};
-  document.getElementById('game').classList.remove('solo-layout');
   closeHintConfirm(false);
-  document.getElementById('game-wrap').style.display='none';
-  document.getElementById('lobby-wrap').style.display='flex';
-  document.getElementById('obadge').style.display='none';
-  document.getElementById('fov').classList.remove('show');
-  document.getElementById('gtbody').innerHTML='';
-  document.getElementById('empty').style.display='block';
-  document.getElementById('stries').textContent='0';
-  document.getElementById('stbest').textContent='—';
-  document.getElementById('errmsg').textContent='';
-  document.getElementById('gtimer').textContent='00:00';
-  document.getElementById('hint-status').textContent='Disponible dans 01:30';
-  document.getElementById('hint-category').textContent='';
-  const hb=document.getElementById('hint-btn');
-  hb.textContent='Proposer un indice';
-  hb.disabled=true;
-  const gi=document.getElementById('ginput');
-  gi.disabled=false;gi.placeholder='Entrez un mot…';
-  document.querySelector('.gbtn').disabled=false;
+  Object.assign(S,freshState());
+  S.mode=document.querySelector('.card.on').dataset.mode;
+  $('game').classList.remove('solo-layout');
+  $('game-wrap').style.display='none';
+  $('lobby-wrap').style.display='flex';
+  $('obadge').style.display='none';
+  closeResult();
+  $('result-btn').style.display='none';
+  $('gtbody').innerHTML='';
+  $('plist').innerHTML='';
+  $('feed').innerHTML='<div class="fempty" style="color:var(--dm);font-size:.67rem">En attente…</div>';
+  $('empty').style.display='block';
+  $('stries').textContent='0';
+  $('stpl').textContent='1';
+  $('stbest').textContent='—';
+  $('gtimer').textContent='00:00';
+  $('ginput').value='';
+  clearErr();
+  unlockInput();
   history.replaceState(null,'',location.pathname);
 }
 function showHelp(){
@@ -1125,24 +1097,30 @@ function showHelp(){
   cbtn.textContent='Compris !';
   cbtn.style.cssText='';
   cbtn.onclick=closeHelp;
-  document.getElementById('hov').classList.add('show');
+  $('hov').classList.add('show');
 }
-function closeHelp(){document.getElementById('hov').classList.remove('show')}
-function showPrivacy(){document.getElementById('pov').classList.add('show')}
-function closePrivacy(){document.getElementById('pov').classList.remove('show')}
-function showCredits(){document.getElementById('cov').classList.add('show')}
-function closeCredits(){document.getElementById('cov').classList.remove('show')}
+function closeHelp(){$('hov').classList.remove('show')}
+function showPrivacy(){$('pov').classList.add('show')}
+function closePrivacy(){$('pov').classList.remove('show')}
+function showCredits(){$('cov').classList.add('show')}
+function closeCredits(){$('cov').classList.remove('show')}
+function copy(text,msg){
+  navigator.clipboard.writeText(text)
+    .then(()=>toast(msg,'ok'))
+    .catch(()=>toast('Copie impossible sur ce navigateur','err'));
+}
 function copyLink(){
-  navigator.clipboard.writeText(`${location.origin}${location.pathname}?room=${S.room}`)
-    .then(()=>toast('Lien copié !','ok'));
+  copy(`${location.origin}${location.pathname}?room=${S.room}`,'Lien copié !');
 }
+// Résumé sans spoiler : seulement ses propres essais, comptés par chaleur
 function share(){
-  const bars=S.guesses.map(g=>!g.rank?'⬛':g.rank<=10?'🟥':g.rank<=50?'🟧':g.rank<=200?'🟨':g.rank<=500?'🟦':'⬜').join('');
-  navigator.clipboard.writeText(`Cémultix — Mot #${S.wnum||'?'}\n${S.tries} essais\n${bars}\n${location.origin}`)
-    .then(()=>toast('Résultat copié !','ok'));
+  const counts={};
+  S.guesses.filter(g=>g.mine&&!g.found).forEach(g=>{const e=heat(g).emoji;counts[e]=(counts[e]||0)+1;});
+  const heats=['😱','🔥','🥵','😎','🥶','🧊'].filter(e=>counts[e]).map(e=>`${e} ${counts[e]}`).join('  ');
+  const title=S.mode==='solo'?`Cémultix n°${S.wnum}`:`Cémultix · ${S.mode==='coop'?'coopératif':'course'}`;
+  const line=`${S.result?.tries??S.tries} essais${S.result?.rank?` · ${S.result.rank}e à trouver`:''}`;
+  copy([title,line,heats,location.origin].filter(Boolean).join('\n'),'Résultat copié !');
 }
-
-window.addEventListener('DOMContentLoaded',()=>{syncRaceOptions();});
 </script>
 </body>
 </html>

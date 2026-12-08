@@ -12,17 +12,12 @@ async function getVocab(env) {
   return vocabSet;
 }
 
-async function getSecretCategoryMap(env) {
+async function getSecretCategory(env, word) {
+  if (!word) return null;
   if (!secretCategoryMap) {
     secretCategoryMap = await env.KV.get('secret_categories', 'json') || {};
   }
-  return secretCategoryMap;
-}
-
-async function getSecretCategory(env, word) {
-  if (!word) return null;
-  const map = await getSecretCategoryMap(env);
-  return map[word] || null;
+  return secretCategoryMap[word] || null;
 }
 
 // ── CORS ──────────────────────────────────────────────────────
@@ -42,6 +37,7 @@ function cors(req, res) {
   h.set('Access-Control-Allow-Methods', 'GET, POST, OPTIONS');
   h.set('Access-Control-Allow-Headers', 'Content-Type');
   h.set('Access-Control-Allow-Credentials', 'true');
+  h.set('Access-Control-Max-Age', '86400');
   h.set('Vary', 'Origin');
   return new Response(res.body, { status: res.status, headers: h });
 }
@@ -52,97 +48,140 @@ function json(data, status = 200) {
   });
 }
 
-// ── Rate limit ────────────────────────────────────────────────
-const rl = new Map();
-function rateLimit(ip, max = 60, ms = 60000) {
-  const now = Date.now();
-  let e = rl.get(ip);
-  if (!e || now > e.reset) { e = { count: 0, reset: now + ms }; rl.set(ip, e); }
-  return ++e.count > max;
+class HttpError extends Error {
+  constructor(status, message) { super(message); this.status = status; }
 }
 
-// ── Session cookie ────────────────────────────────────────────
-function getSession(req) {
-  const id = req.headers.get('Cookie')?.match(/cemSess=([a-f0-9-]+)/)?.[1];
-  return id ? { sessionId: id, isNew: false } : { sessionId: crypto.randomUUID(), isNew: true };
+async function readBody(req) {
+  try {
+    const body = await req.json();
+    if (body && typeof body === 'object') return body;
+  } catch {}
+  throw new HttpError(400, 'Requête invalide');
 }
-function withSession(res, id) {
-  const h = new Headers(res.headers);
-  h.append('Set-Cookie', `cemSess=${id}; Path=/; HttpOnly; SameSite=None; Secure; Max-Age=86400`);
-  return new Response(res.body, { status: res.status, headers: h });
+
+// ── Rate limit (un compteur par type d'action) ────────────────
+const rl = new Map();
+function rateLimit(bucket, ip, max, ms = 60000) {
+  const now = Date.now();
+  const key = `${bucket}:${ip}`;
+  let e = rl.get(key);
+  if (!e || now > e.reset) { e = { count: 0, reset: now + ms }; rl.set(key, e); }
+  if (++e.count > max) throw new HttpError(429, 'Trop de requêtes, patientez un peu');
+}
+
+// ── Identifiant anonyme du joueur solo ────────────────────────
+function sessionId(req, body) {
+  const fromBody = typeof body.sid === 'string' && /^[a-f0-9-]{16,64}$/.test(body.sid) ? body.sid : null;
+  const fromCookie = req.headers.get('Cookie')?.match(/cemSess=([a-f0-9-]+)/)?.[1];
+  return fromBody || fromCookie || crypto.randomUUID();
 }
 
 // ── Date Paris ────────────────────────────────────────────────
-function todayKey() {
-  return new Intl.DateTimeFormat('sv-SE', { timeZone: 'Europe/Paris' }).format(new Date());
+function parisDate(ms = Date.now()) {
+  return new Intl.DateTimeFormat('sv-SE', { timeZone: 'Europe/Paris' }).format(new Date(ms));
+}
+function dayBefore(date) {
+  return new Date(Date.parse(`${date}T12:00:00Z`) - 86400000).toISOString().slice(0, 10);
 }
 
 // ── Mots ─────────────────────────────────────────────────────
-async function getRandomWord(env) {
+async function getSecrets(env) {
   const list = await env.KV.get('secrets', 'json') || [];
   if (!list.length) throw new Error('Secrets vide — upload tes données KV');
-  return list[Math.floor(Math.random() * list.length)];
+  return list;
+}
+
+async function getRandomWord(env) {
+  const list = await getSecrets(env);
+  return list[crypto.getRandomValues(new Uint32Array(1))[0] % list.length];
+}
+
+// Même mot pour tous, même si deux requêtes créent le mot du jour en même temps.
+// ADMIN_KEY sert de sel : la liste des mots est publique, pas le tirage.
+async function pickDailyWord(env, date) {
+  if (!env.ADMIN_KEY) return getRandomWord(env);
+  const list = await getSecrets(env);
+  const hash = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(`${env.ADMIN_KEY}:${date}`));
+  return list[new DataView(hash).getUint32(0) % list.length];
 }
 
 async function getDailyWord(env) {
-  const key = `daily:${todayKey()}`;
+  const date = parisDate();
+  const key = `daily:${date}`;
   let d = await env.KV.get(key, 'json');
   if (!d) {
-    const word = await getRandomWord(env);
+    const word = await pickDailyWord(env, date);
     const n = parseInt(await env.KV.get('word:counter') || '0') + 1;
     await env.KV.put('word:counter', String(n));
-    d = { word, date: todayKey(), number: n };
+    d = { word, date, number: n };
     await env.KV.put(key, JSON.stringify(d), { expirationTtl: 172800 });
   }
   return d;
 }
 
-async function getDailyWordWithCategory(env) {
-  const d = await getDailyWord(env);
-  const category = await getSecretCategory(env, d.word);
-  return { ...d, category };
-}
-
 // ── Validation ────────────────────────────────────────────────
-async function validateWord(env, word) {
-  if (!/^[a-zàâäéèêëîïôùûüœæç-]{2,40}$/.test(word))
-    return { ok: false, error: 'Mot invalide (lettres uniquement, 2-40 caractères)', code: 'INVALID_FORMAT' };
+async function validateWord(env, raw) {
+  if (typeof raw !== 'string') throw new HttpError(400, 'Paramètres manquants');
+  let word = raw.toLowerCase().trim().normalize('NFC');
+  if (!/^[a-zàâäéèêëîïôùûüÿœæç-]{2,40}$/.test(word))
+    throw new HttpError(422, 'Mot invalide (lettres uniquement, 2-40 caractères)');
   const vocab = await getVocab(env);
-  if (vocab.size > 0 && !vocab.has(word))
-    return { ok: false, error: `"${word}" n'est pas dans le dictionnaire`, code: 'UNKNOWN_WORD' };
-  return { ok: true };
+  if (vocab.size > 0 && !vocab.has(word)) {
+    const plain = word.replace(/œ/g, 'oe').replace(/æ/g, 'ae');
+    if (!vocab.has(plain)) throw new HttpError(422, `"${word}" n'est pas dans le dictionnaire`);
+    word = plain;
+  }
+  return word;
 }
 
 // ── Proximité ─────────────────────────────────────────────────
-async function getProximity(env, word, secret) {
-  if (word === secret) return { rank: 1, proximity: 1.0, found: true };
-  const nb = await env.KV.get(`neighbors:${secret}`, 'json');
-  if (!nb) return { rank: null, proximity: 0.0001, found: false };
-  const idx = nb.indexOf(word);
-  if (idx === -1) return { rank: null, proximity: 0.0001, found: false };
-  if (idx < 1000) return { rank: idx + 1, proximity: +((1000 - idx) / 1000).toFixed(4), found: false };
-  // Entre 1001 et N : score décroissant linéaire
-  const total = nb.length;
-  return { rank: null, proximity: +((total - idx) / total * 0.1).toFixed(5), found: false };
+// Comme Cémantix : le mot secret vaut 1000 ‰, les 999 mots les plus proches
+// vont de 999 à 1 ‰. Au-delà, on ne donne que la place dans la liste.
+// `proximity` ne sert qu'à trier : elle décroît toujours avec l'éloignement.
+async function getNeighbors(env, secret) {
+  return await env.KV.get(`neighbors:${secret}`, 'json') || [];
 }
+
+function score(word, secret, neighbors) {
+  if (word === secret) return { found: true, permille: 1000, place: 1, rank: 1, proximity: 1 };
+  const idx = neighbors.indexOf(word);
+  if (idx === -1) return { found: false, permille: null, place: null, rank: null, proximity: 0 };
+  const place = idx + 2;
+  if (place <= 1000) {
+    const permille = 1001 - place;
+    return { found: false, permille, place, rank: place, proximity: permille / 1000 };
+  }
+  const total = neighbors.length + 2;
+  return { found: false, permille: null, place, rank: null, proximity: +((total - place) / total / 1000).toFixed(7) };
+}
+
+const closestWords = neighbors => neighbors.slice(0, 20);
 
 // ── D1 scores ─────────────────────────────────────────────────
-async function saveScore(env, sessionId, username, word, tries, date) {
+// Le classement est l'ordre d'arrivée, indépendant du nombre d'essais.
+async function saveScore(env, sid, username, word, tries, date) {
   try {
     await env.DB.prepare(
-      `INSERT OR REPLACE INTO scores (session_id, username, word, tries, date, solved_at)
-       VALUES (?, ?, ?, ?, ?, datetime('now'))`
-    ).bind(sessionId, username, word, tries, date).run();
-  } catch(e) { console.error('D1 insert error:', e); }
+      `INSERT OR IGNORE INTO scores (session_id, username, word, tries, date)
+       VALUES (?, ?, ?, ?, ?)`
+    ).bind(sid, username, word, tries, date).run();
+    const r = await env.DB.prepare(
+      `SELECT COUNT(*) AS c FROM scores
+       WHERE date=?1 AND id <= (SELECT id FROM scores WHERE session_id=?2 AND date=?1)`
+    ).bind(date, sid).first();
+    return r?.c || null;
+  } catch (e) {
+    console.error('D1 error:', e);
+    return null;
+  }
 }
 
-async function getGlobalRank(env, tries, date) {
+async function countSolvers(env, date) {
   try {
-    const r = await env.DB.prepare(
-      `SELECT COUNT(*) as c FROM scores WHERE date=? AND tries<=?`
-    ).bind(date, tries).first();
-    return (r?.c || 0) + 1;
-  } catch { return null; }
+    const r = await env.DB.prepare(`SELECT COUNT(*) AS c FROM scores WHERE date=?`).bind(date).first();
+    return r?.c || 0;
+  } catch { return 0; }
 }
 
 // ── Sanitize ────────────────────────────────────────────────
@@ -150,9 +189,28 @@ function sanitize(str) {
   return String(str || '').replace(/[<>"'&]/g, '').trim().slice(0, 20);
 }
 
+function requireName(body) {
+  const username = sanitize(body.username);
+  if (!username) throw new HttpError(400, 'Pseudo requis');
+  return username;
+}
+
 // ── Room DO ───────────────────────────────────────────────────
-function roomStub(env, code) {
-  return env.ROOM_DO.get(env.ROOM_DO.idFromName(code));
+function roomFetch(env, code, path, body) {
+  const stub = env.ROOM_DO.get(env.ROOM_DO.idFromName(code));
+  return stub.fetch(new Request(`http://do${path}`, body && {
+    method: 'POST', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(body),
+  }));
+}
+
+async function relay(response) {
+  return json(await response.json(), response.status);
+}
+
+function newRoomCode() {
+  return Array.from(crypto.getRandomValues(new Uint8Array(4)))
+    .map(b => 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789'[b % 32]).join('');
 }
 
 // ── Main ─────────────────────────────────────────────────────
@@ -163,7 +221,10 @@ export default {
     const ip  = req.headers.get('CF-Connecting-IP') || 'local';
     let res;
     try { res = await route(req, env, url, ip); }
-    catch (e) { console.error(e); res = json({ error: e.message || 'Erreur interne' }, 500); }
+    catch (e) {
+      if (e instanceof HttpError) res = json({ error: e.message }, e.status);
+      else { console.error(e); res = json({ error: 'Erreur interne' }, 500); }
+    }
     return cors(req, res);
   },
 };
@@ -172,150 +233,106 @@ async function route(req, env, url, ip) {
   const p = url.pathname;
   const m = req.method;
 
-  if (p === '/health') return json({ ok: true, date: todayKey() });
+  if (p === '/health') return json({ ok: true, date: parisDate() });
 
   if (p === '/api/daily' && m === 'GET') {
     const d = await getDailyWord(env);
-    return json({ wordNumber: d.number, date: d.date });
-  }
-
-  if (p === '/api/hint/solo' && m === 'GET') {
-    const d = await getDailyWordWithCategory(env);
+    const previous = await env.KV.get(`daily:${dayBefore(d.date)}`, 'json');
     return json({
-      available: true,
-      category: d.category || 'Catégorie inconnue',
-      date: d.date,
       wordNumber: d.number,
+      date: d.date,
+      solvers: await countSolvers(env, d.date),
+      yesterday: previous?.word || null,
     });
   }
 
-  // POST /api/guess — solo, mot du jour, avec score D1
-  if (p === '/api/guess' && m === 'POST') {
-    if (rateLimit(ip)) return json({ error: 'Trop de requêtes' }, 429);
-    const { word, username } = await req.json();
-    if (!word || !username) return json({ error: 'Paramètres manquants' }, 400);
-    const clean = word.toLowerCase().trim().normalize('NFC');
-    const check = await validateWord(env, clean);
-    if (!check.ok) return json({ error: check.error, code: check.code }, 422);
+  if (p === '/api/hint/solo' && m === 'GET') {
+    const d = await getDailyWord(env);
+    const category = await getSecretCategory(env, d.word);
+    return json({ category: category || 'Catégorie inconnue', date: d.date, wordNumber: d.number });
+  }
 
+  // POST /api/guess — solo, mot du jour
+  if (p === '/api/guess' && m === 'POST') {
+    rateLimit('guess', ip, 90);
+    const body = await readBody(req);
+    const word = await validateWord(env, body.word);
     const daily = await getDailyWord(env);
-    const result = await getProximity(env, clean, daily.word);
+    const neighbors = await getNeighbors(env, daily.word);
+    const result = { ...score(word, daily.word, neighbors), word, date: daily.date, wordNumber: daily.number };
 
     if (result.found) {
-      // Enregistre le score dans D1
-      const { sessionId, isNew } = getSession(req);
-      // Compte les essais de cette session aujourd'hui
-      let tries = 1;
-      try {
-        const prev = await env.DB.prepare(
-          `SELECT tries FROM scores WHERE session_id=? AND date=?`
-        ).bind(sessionId, daily.date).first();
-        tries = (prev?.tries || 0) + 1;
-      } catch {}
-      await saveScore(env, sessionId, username, daily.word, tries, daily.date);
-      const globalRank = await getGlobalRank(env, tries, daily.date);
-      let res = json({ ...result, globalRank });
-      if (isNew) res = withSession(res, sessionId);
-      return res;
+      const tries = Math.min(10000, Math.max(1, Math.floor(Number(body.tries)) || 1));
+      const username = sanitize(body.username) || 'Joueur';
+      result.globalRank = await saveScore(env, sessionId(req, body), username, daily.word, tries, daily.date);
+      result.closest = closestWords(neighbors);
     }
     return json(result);
   }
 
   // POST /api/room
   if (p === '/api/room' && m === 'POST') {
-    if (rateLimit(ip, 10)) return json({ error: 'Trop de requêtes' }, 429);
-    const body = await req.json();
-    const username = sanitize(body.username);
-    const { roomName, maxPlayers = 4, mode = 'race', showOtherWords = false } = body;
-    if (!username) return json({ error: 'Pseudo requis' }, 400);
-    const code = Array.from(crypto.getRandomValues(new Uint8Array(4)))
-      .map(b => 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789'[b % 32]).join('');
+    rateLimit('create', ip, 10);
+    const body = await readBody(req);
+    requireName(body);
+    const mode = body.mode === 'coop' ? 'coop' : 'race';
+    const maxPlayers = [2, 4, 6, 8].includes(body.maxPlayers) ? body.maxPlayers : 4;
     const secret = await getRandomWord(env);
     const secretCategory = await getSecretCategory(env, secret);
-    const r = await roomStub(env, code).fetch(new Request('http://do/init', {
-      method: 'POST', headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        code,
-        roomName: roomName || 'Salle',
-        maxPlayers,
-        mode,
-        showOtherWords: mode === 'race' ? !!showOtherWords : true,
-        secret,
-        secretCategory,
-        wordNumber: 0,
-      }),
-    }));
-    return json({ roomCode: code, ...(await r.json()) });
+    for (let attempt = 0; attempt < 5; attempt++) {
+      const code = newRoomCode();
+      const r = await roomFetch(env, code, '/init', {
+        code, maxPlayers, mode, secret, secretCategory,
+        showOtherWords: mode === 'coop' || !!body.showOtherWords,
+      });
+      if (r.status === 409) continue;
+      return json({ roomCode: code, ...(await r.json()) });
+    }
+    throw new HttpError(503, 'Impossible de créer la salle, réessayez');
   }
 
-  const joinM = p.match(/^\/api\/room\/([A-Z0-9]{4,8})\/join$/);
-  if (joinM && m === 'POST') {
-    const username = sanitize((await req.json()).username);
-    if (!username) return json({ error: 'Pseudo requis' }, 400);
-    const r = await roomStub(env, joinM[1]).fetch(new Request('http://do/join', {
-      method: 'POST', headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ username }),
-    }));
-    if (!r.ok) return json({ error: 'Salle introuvable ou pleine' }, r.status);
-    return json(await r.json());
-  }
+  const roomM = p.match(/^\/api\/room\/([A-Z0-9]{4,8})\/(join|heartbeat|state|guess|hint\/propose)$/);
+  if (roomM) {
+    const [, code, action] = roomM;
 
-  const hbM = p.match(/^\/api\/room\/([A-Z0-9]{4,8})\/heartbeat$/);
-  if (hbM && m === 'POST') {
-    const username = sanitize((await req.json()).username);
-    await roomStub(env, hbM[1]).fetch(new Request('http://do/heartbeat', {
-      method: 'POST', headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ username }),
-    }));
-    return json({ ok: true });
-  }
+    if (action === 'state' && m === 'GET') {
+      const query = new URLSearchParams({
+        since: url.searchParams.get('since') || '0',
+        user: sanitize(url.searchParams.get('user')),
+      });
+      return relay(await roomFetch(env, code, `/state?${query}`));
+    }
 
-  const stateM = p.match(/^\/api\/room\/([A-Z0-9]{4,8})\/state$/);
-  if (stateM && m === 'GET') {
-    const since = url.searchParams.get('since') || '0';
-    const r = await roomStub(env, stateM[1]).fetch(new Request(`http://do/state?since=${since}`));
-    if (!r.ok) return json({ error: 'Salle introuvable' }, 404);
-    return json(await r.json());
-  }
+    if (m === 'POST') {
+      if (action === 'join') rateLimit('join', ip, 30);
+      if (action === 'guess') rateLimit('guess', ip, 90);
+      const body = await readBody(req);
+      const username = requireName(body);
 
-  const guessM = p.match(/^\/api\/room\/([A-Z0-9]{4,8})\/guess$/);
-  if (guessM && m === 'POST') {
-    if (rateLimit(ip)) return json({ error: 'Trop de requêtes' }, 429);
-    const body2 = await req.json();
-    const word = body2.word;
-    const username = sanitize(body2.username);
-    if (!word || !username) return json({ error: 'Paramètres manquants' }, 400);
-    const clean = word.toLowerCase().trim().normalize('NFC');
-    const check = await validateWord(env, clean);
-    if (!check.ok) return json({ error: check.error, code: check.code }, 422);
-    const stub = roomStub(env, guessM[1]);
-    const secretR = await stub.fetch(new Request('http://do/secret'));
-    if (!secretR.ok) return json({ error: 'Salle introuvable' }, 404);
-    const { secret } = await secretR.json();
-    const result = await getProximity(env, clean, secret);
-    await stub.fetch(new Request('http://do/guess', {
-      method: 'POST', headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ word: clean, username, ...result }),
-    }));
-    return json(result);
-  }
+      if (action !== 'guess') return relay(await roomFetch(env, code, `/${action}`, { username }));
 
-  const hintM = p.match(/^\/api\/room\/([A-Z0-9]{4,8})\/hint\/propose$/);
-  if (hintM && m === 'POST') {
-    const username = sanitize((await req.json()).username);
-    if (!username) return json({ error: 'Pseudo requis' }, 400);
-    const r = await roomStub(env, hintM[1]).fetch(new Request('http://do/hint/propose', {
-      method: 'POST', headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ username }),
-    }));
-    return json(await r.json(), r.status);
+      const word = await validateWord(env, body.word);
+      const secretR = await roomFetch(env, code, '/secret');
+      if (!secretR.ok) throw new HttpError(404, 'Salle introuvable');
+      const { secret, finished } = await secretR.json();
+      if (finished) throw new HttpError(409, 'Partie terminée');
+      const neighbors = await getNeighbors(env, secret);
+      const result = { ...score(word, secret, neighbors), word };
+      const saved = await roomFetch(env, code, '/guess', {
+        word, username, ...result,
+        closest: result.found ? closestWords(neighbors) : undefined,
+      });
+      if (!saved.ok) return relay(saved);
+      const { duplicate } = await saved.json();
+      return json({ ...result, duplicate });
+    }
   }
 
   if (p === '/api/leaderboard' && m === 'GET') {
-    const date = url.searchParams.get('date') || todayKey();
+    const date = url.searchParams.get('date') || parisDate();
     try {
       const rows = await env.DB.prepare(
-        `SELECT username, tries, solved_at FROM scores WHERE date=? ORDER BY tries ASC LIMIT 20`
+        `SELECT username, tries, solved_at FROM scores WHERE date=? ORDER BY id ASC LIMIT 20`
       ).bind(date).all();
       return json({ date, scores: rows.results });
     } catch { return json({ date, scores: [] }); }
@@ -326,8 +343,7 @@ async function route(req, env, url, ip) {
   if (adminM && m === 'GET') {
     const key = url.searchParams.get('key');
     if (!key || key !== env.ADMIN_KEY) return json({ error: 'Non autorisé' }, 401);
-    const stub = roomStub(env, adminM[1]);
-    const r = await stub.fetch(new Request('http://do/secret'));
+    const r = await roomFetch(env, adminM[1], '/secret');
     if (!r.ok) return json({ error: 'Salle introuvable' }, 404);
     const { secret } = await r.json();
     return json({ roomCode: adminM[1], secret });

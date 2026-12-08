@@ -1,7 +1,64 @@
+const IDLE_MS = 20 * 60 * 1000;        // salle supprimée après 20 min sans activité
+const AFTER_WIN_MS = 15 * 60 * 1000;
+const PLAYER_TIMEOUT_MS = 20 * 1000;   // joueur retiré s'il ne répond plus
+const HINT_DELAY_MS = 90 * 1000;
+const SAVE_EVERY_MS = 60 * 1000;       // les heartbeats n'écrivent pas à chaque fois
+
 export class RoomDO {
   constructor(state) {
     this.state = state;
     this.room = null;
+    this.savedAt = 0;
+    this.alarmAt = 0;
+  }
+
+  async load() {
+    if (!this.room) this.room = await this.state.storage.get('room') || null;
+    return this.room;
+  }
+
+  async save() {
+    this.savedAt = Date.now();
+    await this.state.storage.put('room', this.room);
+  }
+
+  async alarm() {
+    await this.state.storage.deleteAll();
+    this.room = null;
+    this.alarmAt = 0;
+  }
+
+  // Chaque setAlarm coûte une écriture : on ne le déplace que s'il bouge vraiment.
+  async scheduleCleanup(delayMs) {
+    const at = Date.now() + delayMs;
+    if (Math.abs(at - this.alarmAt) < SAVE_EVERY_MS) return;
+    this.alarmAt = at;
+    await this.state.storage.setAlarm(at);
+  }
+
+  player(username) {
+    return this.room.players.find(p => p.username === username);
+  }
+
+  isFull() {
+    return this.room.players.length >= this.room.maxPlayers;
+  }
+
+  // Retire les absents. Renvoie true si la liste a changé.
+  prunePlayers() {
+    const before = this.room.players.length;
+    this.room.players = this.room.players.filter(
+      p => Date.now() - p.lastSeen < PLAYER_TIMEOUT_MS
+    );
+    return this.room.players.length !== before;
+  }
+
+  // Le nombre d'essais vient de l'historique : il survit à une déconnexion.
+  playerList() {
+    return this.room.players.map(({ username }) => {
+      const mine = this.room.guesses.filter(g => g.player === username);
+      return { username, tries: mine.length, found: mine.some(g => g.found) };
+    });
   }
 
   requiredHintVotes(totalPlayers) {
@@ -9,314 +66,199 @@ export class RoomDO {
     return Math.floor((Math.max(1, totalPlayers) * 2) / 3) + 1;
   }
 
-  sanitizeActivePlayers() {
-    if (!this.room) return;
-    this.room.players = this.room.players.filter(
-      p => !p.lastSeen || Date.now() - p.lastSeen < 10000
-    );
+  // Seuls les votes des joueurs encore présents comptent.
+  activeVotes() {
+    const votes = this.room.hint.proposal?.votesYes || [];
+    return votes.filter(name => this.player(name));
   }
 
   hintStatusFor(viewer = '') {
-    const now = Date.now();
-    const availableAt = (this.room?.createdAt || now) + 90_000;
-    const secondsRemaining = Math.max(0, Math.ceil((availableAt - now) / 1000));
-    const hint = this.room?.hint || { revealed: false, category: null, proposal: null };
+    const { hint } = this.room;
+    const availableAt = this.room.createdAt + HINT_DELAY_MS;
     const status = {
       availableAt,
-      secondsRemaining,
+      secondsRemaining: Math.max(0, Math.ceil((availableAt - Date.now()) / 1000)),
       revealed: !!hint.revealed,
-      category: hint.revealed ? (hint.category || this.room?.secretCategory || null) : null,
+      category: hint.revealed ? (this.room.secretCategory || null) : null,
       proposal: null,
     };
     if (hint.proposal && !hint.revealed) {
-      const totalPlayers = Math.max(1, (this.room?.players || []).length);
-      const needed = this.requiredHintVotes(totalPlayers);
-      const votesYes = Array.isArray(hint.proposal.votesYes) ? hint.proposal.votesYes : [];
+      const totalPlayers = Math.max(1, this.room.players.length);
+      const votes = this.activeVotes();
       status.proposal = {
-        id: hint.proposal.id,
         proposer: hint.proposal.proposer,
-        yesVotes: votesYes.length,
+        yesVotes: votes.length,
         totalPlayers,
-        needed,
-        userVoted: !!viewer && votesYes.includes(viewer),
+        needed: this.requiredHintVotes(totalPlayers),
+        userVoted: !!viewer && votes.includes(viewer),
       };
     }
     return status;
   }
 
   evaluateHintVotes() {
-    if (!this.room || !this.room.hint || this.room.hint.revealed) return false;
-    const proposal = this.room.hint.proposal;
-    if (!proposal) return false;
-    this.sanitizeActivePlayers();
-    const totalPlayers = Math.max(1, this.room.players.length);
-    const votesYes = Array.isArray(proposal.votesYes) ? proposal.votesYes.length : 0;
-    const needed = this.requiredHintVotes(totalPlayers);
-    if (votesYes >= needed) {
-      this.room.hint.revealed = true;
-      this.room.hint.revealedAt = Date.now();
-      this.room.hint.category = this.room.secretCategory || this.room.hint.category || null;
-      this.room.hint.proposal = null;
-      return true;
-    }
-    return false;
+    const { hint } = this.room;
+    if (hint.revealed || !hint.proposal) return false;
+    if (this.activeVotes().length < this.requiredHintVotes(this.room.players.length)) return false;
+    hint.revealed = true;
+    hint.proposal = null;
+    return true;
   }
 
-  async load() {
-    if (!this.room) this.room = await this.state.storage.get('room') || null;
-    return this.room;
-  }
-  async save() { await this.state.storage.put('room', this.room); }
-
-  // ── DO Alarm : nettoyage automatique ─────────────────────
-  async alarm() {
-    // Appelé par Cloudflare après le délai défini dans scheduleCleanup()
-    await this.state.storage.deleteAll();
-    this.room = null;
+  summary(viewer = '') {
+    return {
+      mode: this.room.mode,
+      showOtherWords: this.room.showOtherWords,
+      gameStartedAt: this.room.createdAt,
+      hint: this.hintStatusFor(viewer),
+      players: this.playerList(),
+      serverTs: Date.now(),
+    };
   }
 
-  scheduleCleanup(delayMs) {
-    const at = Date.now() + delayMs;
-    this.state.storage.setAlarm(at);
-  }
-
-  // ── Heartbeat & inactivité ────────────────────────────────
-  async updateActivity() {
-    // Repousse l'alarme d'inactivité à +20min
-    this.scheduleCleanup(20 * 60 * 1000);
+  // En course, les mots des autres sont masqués mais leur chaleur reste visible.
+  guessFor(g, viewer) {
+    const visible = this.room.showOtherWords || g.player === viewer || this.room.finished;
+    return {
+      word: visible ? g.word : null,
+      wordLength: g.word.length,
+      hidden: !visible,
+      player: g.player,
+      permille: g.permille,
+      place: g.place,
+      rank: g.rank,
+      proximity: g.proximity,
+      found: g.found,
+      ts: g.ts,
+    };
   }
 
   async fetch(req) {
     const url = new URL(req.url);
-    const p   = url.pathname;
-    const m   = req.method;
+    const p = url.pathname;
+    const body = req.method === 'POST' ? await req.json() : {};
 
-    // POST /init
-    if (p === '/init' && m === 'POST') {
-      const b = await req.json();
+    if (p === '/init') {
+      if (await this.load()) return ok({ error: 'Code déjà utilisé' }, 409);
       this.room = {
-        code: b.code, name: b.roomName,
-        maxPlayers: b.maxPlayers, mode: b.mode,
-        showOtherWords: !!b.showOtherWords,
-        secret: b.secret, wordNumber: b.wordNumber,
-        secretCategory: b.secretCategory || null,
+        code: body.code, mode: body.mode, maxPlayers: body.maxPlayers,
+        showOtherWords: !!body.showOtherWords,
+        secret: body.secret, secretCategory: body.secretCategory || null,
         players: [], guesses: [],
-        winner: null, finished: false,
-        winnerEvent: null,
-        hint: {
-          revealed: false,
-          revealedAt: null,
-          category: b.secretCategory || null,
-          proposal: null,
-        },
+        winner: null, finished: false, winnerEvent: null,
+        hint: { revealed: false, proposal: null },
         createdAt: Date.now(),
-        lastActivity: Date.now(),
       };
       await this.save();
-      // Démarre le timer d'inactivité : supprime après 20min sans activité
-      this.scheduleCleanup(20 * 60 * 1000);
+      await this.scheduleCleanup(IDLE_MS);
+      return ok(this.summary());
+    }
+
+    if (!await this.load()) return ok({ error: 'Salle introuvable' }, 404);
+    const now = Date.now();
+    const { username } = body;
+
+    if (p === '/join') {
+      if (this.room.finished) return ok({ error: 'Partie terminée' }, 403);
+      this.prunePlayers();
+      if (this.player(username)) return ok({ error: 'Pseudo déjà pris dans cette salle' }, 409);
+      if (this.isFull()) return ok({ error: 'Salle pleine' }, 403);
+      this.room.players.push({ username, lastSeen: now });
+      await this.save();
+      await this.scheduleCleanup(IDLE_MS);
       return ok({
-        mode: this.room.mode,
-        wordNumber: this.room.wordNumber,
-        showOtherWords: this.room.mode === 'race' ? !!this.room.showOtherWords : true,
-        gameStartedAt: this.room.createdAt,
-        hint: this.hintStatusFor(''),
-        players: [],
+        ...this.summary(username),
+        guesses: this.room.mode === 'coop' ? this.room.guesses.map(g => this.guessFor(g, username)) : [],
       });
     }
 
-    // POST /join
-    if (p === '/join' && m === 'POST') {
-      await this.load();
-      if (!this.room)               return ok({ error: 'Salle introuvable' }, 404);
-      if (this.room.finished)       return ok({ error: 'Partie terminée' }, 403);
-      if (this.room.players.length >= this.room.maxPlayers)
-                                    return ok({ error: 'Salle pleine' }, 403);
-      this.room.lastActivity = Date.now();
-      await this.save();
-      await this.updateActivity();
-      return ok({
-        mode: this.room.mode, wordNumber: this.room.wordNumber,
-        showOtherWords: this.room.mode === 'race' ? !!this.room.showOtherWords : true,
-        gameStartedAt: this.room.createdAt,
-        hint: this.hintStatusFor(''),
-        players: this.room.players,
-        guesses: this.room.mode === 'coop' ? this.room.guesses : [],
-      });
-    }
-
-    // POST /heartbeat
-    if (p === '/heartbeat' && m === 'POST') {
-      await this.load();
-      if (!this.room) return ok({ error: 'Salle introuvable' }, 404);
-      const { username } = await req.json();
-      let pl = this.room.players.find(p => p.username === username);
-      if (!pl) { pl = { username, tries: 0, found: false }; this.room.players.push(pl); }
-      pl.lastSeen = Date.now();
-      this.room.lastActivity = Date.now();
-      // Retire les joueurs inactifs depuis plus de 10s
-      this.sanitizeActivePlayers();
-      this.evaluateHintVotes();
-      await this.save();
-      await this.updateActivity();
+    if (p === '/heartbeat') {
+      let changed = this.prunePlayers();
+      let pl = this.player(username);
+      if (!pl) {
+        if (this.isFull()) return ok({ error: 'Salle pleine' }, 403);
+        pl = { username };
+        this.room.players.push(pl);
+        changed = true;
+      }
+      pl.lastSeen = now;
+      if (this.evaluateHintVotes()) changed = true;
+      if (changed || now - this.savedAt > SAVE_EVERY_MS) await this.save();
+      await this.scheduleCleanup(IDLE_MS);
       return ok({ ok: true });
     }
 
-    // GET /state
-    if (p === '/state' && m === 'GET') {
-      await this.load();
-      if (!this.room) return ok({ error: 'Salle introuvable' }, 404);
-      this.sanitizeActivePlayers();
-      this.evaluateHintVotes();
-      await this.save();
-      const since = parseInt(url.searchParams.get('since') || '0');
-      const viewer = String(url.searchParams.get('user') || '');
-      const canSeeAllWords = this.room.mode !== 'race' || !!this.room.showOtherWords;
-      const newGuesses = this.room.guesses
-        .filter(g => g.ts > since)
-        .map(g => {
-          const mine = g.player === viewer;
-          if (canSeeAllWords || mine) {
-            return {
-              word: g.word,
-              wordLength: g.wordLength || (g.word ? g.word.length : 0),
-              player: g.player,
-              rank: g.rank,
-              proximity: g.proximity,
-              found: !!g.found,
-              ts: g.ts,
-            };
-          }
-          return {
-            word: null,
-            wordLength: g.wordLength || (g.word ? g.word.length : 0),
-            player: g.player,
-            rank: null,
-            proximity: g.proximity,
-            found: !!g.found,
-            hidden: true,
-            ts: g.ts,
-          };
-        });
-      const winnerEvent = this.room.winnerEvent && this.room.winnerEvent.ts > since
-        ? this.room.winnerEvent
-        : null;
+    if (p === '/state') {
+      const pruned = this.prunePlayers();
+      const revealed = this.evaluateHintVotes();
+      if (pruned || revealed) await this.save();
+      const since = parseInt(url.searchParams.get('since')) || 0;
+      const viewer = url.searchParams.get('user') || '';
+      const winnerEvent = this.room.winnerEvent?.ts > since ? this.room.winnerEvent : null;
       return ok({
-        players:  this.room.players,
-        guesses:  newGuesses,
-        winner:   this.room.winner,
+        ...this.summary(viewer),
+        guesses: this.room.guesses.filter(g => g.ts > since).map(g => this.guessFor(g, viewer)),
+        winner: this.room.winner,
         winnerEvent,
         finished: this.room.finished,
-        mode:     this.room.mode,
-        showOtherWords: this.room.mode === 'race' ? !!this.room.showOtherWords : true,
-        gameStartedAt: this.room.createdAt,
-        hint: this.hintStatusFor(viewer),
-        serverTs: Date.now(),
       });
     }
 
-    // POST /hint/propose
-    if (p === '/hint/propose' && m === 'POST') {
-      await this.load();
-      if (!this.room) return ok({ error: 'Salle introuvable' }, 404);
-      if (this.room.mode === 'solo') return ok({ error: 'Non disponible en solo' }, 400);
-      const now = Date.now();
-      const availableAt = (this.room.createdAt || now) + 90_000;
+    if (p === '/hint/propose') {
+      const availableAt = this.room.createdAt + HINT_DELAY_MS;
       if (now < availableAt) {
         return ok({
           error: 'Indice disponible après 1m30',
           secondsRemaining: Math.ceil((availableAt - now) / 1000),
-          hint: this.hintStatusFor(''),
         }, 403);
       }
-      if (this.room.hint?.revealed) {
-        return ok({ ok: true, revealed: true, hint: this.hintStatusFor('') });
+      this.prunePlayers();
+      if (!this.player(username)) return ok({ error: 'Vous n\'êtes pas dans cette salle' }, 403);
+      const { hint } = this.room;
+      if (!hint.revealed) {
+        hint.proposal ||= { proposer: username, votesYes: [] };
+        if (!hint.proposal.votesYes.includes(username)) hint.proposal.votesYes.push(username);
+        this.evaluateHintVotes();
+        await this.save();
+        await this.scheduleCleanup(IDLE_MS);
       }
-
-      const { username } = await req.json();
-      if (!username) return ok({ error: 'Pseudo requis' }, 400);
-
-      this.sanitizeActivePlayers();
-      if (!this.room.players.find(p => p.username === username)) {
-        this.room.players.push({ username, tries: 0, found: false, lastSeen: now });
-      }
-
-      if (!this.room.hint) {
-        this.room.hint = {
-          revealed: false,
-          revealedAt: null,
-          category: this.room.secretCategory || null,
-          proposal: null,
-        };
-      }
-
-      if (!this.room.hint.proposal) {
-        this.room.hint.proposal = {
-          id: crypto.randomUUID(),
-          proposer: username,
-          createdAt: now,
-          votesYes: [username],
-        };
-      } else if (!this.room.hint.proposal.votesYes.includes(username)) {
-        this.room.hint.proposal.votesYes.push(username);
-      }
-
-      const revealedNow = this.evaluateHintVotes();
-      this.room.lastActivity = now;
-      await this.save();
-      await this.updateActivity();
-      return ok({ ok: true, revealed: revealedNow, hint: this.hintStatusFor(username) });
+      return ok({ ok: true, revealed: hint.revealed, hint: this.hintStatusFor(username), serverTs: now });
     }
 
-    // GET /secret
     if (p === '/secret') {
-      await this.load();
-      if (!this.room) return ok({ error: 'Salle introuvable' }, 404);
-      return ok({ secret: this.room.secret, wordNumber: this.room.wordNumber });
+      return ok({ secret: this.room.secret, finished: this.room.finished });
     }
 
-    // POST /guess
-    if (p === '/guess' && m === 'POST') {
-      await this.load();
-      if (!this.room) return ok({ error: 'Salle introuvable' }, 404);
-      const { word, username, rank, proximity, found } = await req.json();
-      const pl = this.room.players.find(p => p.username === username);
-      if (pl) { pl.tries = (pl.tries || 0) + 1; if (found) pl.found = true; }
-      const now = Date.now();
-      this.room.guesses.push({
-        word,
-        wordLength: word ? word.length : 0,
-        player: username,
-        rank,
-        proximity,
-        found: !!found,
-        ts: now,
-      });
+    if (p === '/guess') {
+      if (this.room.finished) return ok({ error: 'Partie terminée' }, 409);
+      const { word, permille, place, rank, proximity, found, closest } = body;
+      // En coop la liste est commune ; en course chacun a la sienne.
+      const duplicate = this.room.guesses.some(
+        g => g.word === word && (this.room.mode === 'coop' || g.player === username)
+      );
+      if (duplicate) return ok({ ok: true, duplicate: true });
+
+      // ts strictement croissant, pour que `since` ne saute aucun essai
+      const ts = Math.max(now, (this.room.guesses.at(-1)?.ts || 0) + 1);
+      this.room.guesses.push({ word, player: username, permille, place, rank, proximity, found, ts });
       if (this.room.guesses.length > 1000) this.room.guesses = this.room.guesses.slice(-1000);
-      this.room.lastActivity = now;
 
       if (found && !this.room.winner) {
         this.room.winner = username;
-        this.room.finished = (this.room.mode === 'race');
+        this.room.finished = this.room.mode === 'race';
         this.room.winnerEvent = {
-          ts: now,
+          ts,
           winner: username,
           word,
-          durationMs: Math.max(0, now - (this.room.createdAt || now)),
+          closest,
+          durationMs: Math.max(0, now - this.room.createdAt),
           totalGuesses: this.room.guesses.length,
           mode: this.room.mode,
         };
-        // En mode race : supprime la salle 15min après la victoire
-        if (this.room.mode === 'race') {
-          this.scheduleCleanup(15 * 60 * 1000);
-        }
-      } else {
-        // Repousse le timer d'inactivité
-        await this.updateActivity();
       }
-
       await this.save();
-      return ok({ ok: true });
+      await this.scheduleCleanup(this.room.finished ? AFTER_WIN_MS : IDLE_MS);
+      return ok({ ok: true, duplicate: false });
     }
 
     return ok({ error: 'Route DO inconnue' }, 404);
