@@ -184,6 +184,18 @@ async function countSolvers(env, date) {
   } catch { return 0; }
 }
 
+// ── Statistiques ──────────────────────────────────────────────
+async function count(env, event) {
+  try {
+    await env.DB.prepare(
+      `INSERT INTO stats (date, event, n) VALUES (?, ?, 1)
+       ON CONFLICT(date, event) DO UPDATE SET n = n + 1`
+    ).bind(parisDate(), event).run();
+  } catch (e) {
+    console.error('Stats:', e);
+  }
+}
+
 // ── Sanitize ────────────────────────────────────────────────
 function sanitize(str) {
   return String(str || '').replace(/[<>"'&]/g, '').trim().slice(0, 20);
@@ -237,6 +249,7 @@ async function route(req, env, url, ip) {
 
   if (p === '/api/daily' && m === 'GET') {
     const d = await getDailyWord(env);
+    await count(env, 'solo_open');
     const previous = await env.KV.get(`daily:${dayBefore(d.date)}`, 'json');
     return json({
       wordNumber: d.number,
@@ -266,6 +279,7 @@ async function route(req, env, url, ip) {
       const username = sanitize(body.username) || 'Joueur';
       result.globalRank = await saveScore(env, sessionId(req, body), username, daily.word, tries, daily.date);
       result.closest = closestWords(neighbors);
+      await count(env, 'solo_win');
     }
     return json(result);
   }
@@ -286,6 +300,7 @@ async function route(req, env, url, ip) {
         showOtherWords: mode === 'coop' || !!body.showOtherWords,
       });
       if (r.status === 409) continue;
+      if (r.ok) await count(env, `room_create_${mode}`);
       return json({ roomCode: code, ...(await r.json()) });
     }
     throw new HttpError(503, 'Impossible de créer la salle, réessayez');
@@ -311,7 +326,9 @@ async function route(req, env, url, ip) {
 
       if (action !== 'guess') {
         const pid = /^[a-f0-9-]{16,64}$/.test(body.pid) ? body.pid : undefined;
-        return relay(await roomFetch(env, code, `/${action}`, { username, pid }));
+        const r = await roomFetch(env, code, `/${action}`, { username, pid });
+        if (action === 'join' && r.ok) await count(env, 'room_join');
+        return relay(r);
       }
 
       const word = await validateWord(env, body.word);
@@ -327,6 +344,7 @@ async function route(req, env, url, ip) {
       });
       if (!saved.ok) return relay(saved);
       const { duplicate } = await saved.json();
+      if (result.found) await count(env, 'room_win');
       return json({ ...result, duplicate });
     }
   }

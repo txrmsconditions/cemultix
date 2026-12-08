@@ -6,6 +6,10 @@ const root = new URL('../frontend/', import.meta.url);
 const files = {
   '/': ['index.html', 'text/html; charset=utf-8'],
   '/favicon.png': ['favicon.png', 'image/png'],
+  '/icon-192.png': ['icon-192.png', 'image/png'],
+  '/og.png': ['og.png', 'image/png'],
+  '/robots.txt': ['robots.txt', 'text/plain; charset=utf-8'],
+  '/sitemap.xml': ['sitemap.xml', 'application/xml'],
 };
 
 createServer(async (req, res) => {

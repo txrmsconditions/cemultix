@@ -3,12 +3,25 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
-<title>Cémultix</title>
-<meta name="description" content="Cémultix est un jeu de proximité sémantique inspiré de Cémantix, mais en multijoueur. Trouvez le mot secret en proposant des mots. Jouez en solo, en coopératif ou en course !">
-<meta name="keywords" content="cemantix, multijoueur, cemultix, jeu de mots, sémantique, jeu en ligne, proximité sémantique, coopératif, semantle français">
+<title>Cémantix multijoueur en ligne, entre amis | Cémultix</title>
+<meta name="description" content="Jouez à un Cémantix multijoueur avec vos amis : course ou coopératif, plus un mot du jour en solo. Gratuit, sans inscription, dans votre navigateur.">
+<link rel="canonical" href="https://cemultix.games/">
+<meta property="og:type" content="website">
+<meta property="og:site_name" content="Cémultix">
+<meta property="og:locale" content="fr_FR">
+<meta property="og:url" content="https://cemultix.games/">
+<meta property="og:title" content="Cémantix multijoueur en ligne, entre amis | Cémultix">
+<meta property="og:description" content="Jouez à un Cémantix multijoueur avec vos amis : course ou coopératif, plus un mot du jour en solo. Gratuit, sans inscription, dans votre navigateur.">
+<meta property="og:image" content="https://cemultix.games/og.png">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta name="twitter:card" content="summary_large_image">
+<script type="application/ld+json">{"@context":"https://schema.org","@type":"WebApplication","name":"Cémultix","url":"https://cemultix.games/","description":"Jouez à un Cémantix multijoueur avec vos amis : course ou coopératif, plus un mot du jour en solo. Gratuit, sans inscription, dans votre navigateur.","applicationCategory":"GameApplication","operatingSystem":"Web","inLanguage":"fr","image":"https://cemultix.games/og.png","isAccessibleForFree":true,"offers":{"@type":"Offer","price":"0","priceCurrency":"EUR"},"sameAs":["https://github.com/txrmsconditions/cemultix"]}</script>
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link href="https://fonts.googleapis.com/css2?family=Fraunces:ital,wght@0,300;0,600;1,300&family=IBM+Plex+Mono:wght@400;500&display=swap" rel="stylesheet">
-<link rel="icon" type="image/png" href="favicon.png">
+<link rel="icon" type="image/png" sizes="192x192" href="/icon-192.png">
+<link rel="icon" type="image/png" sizes="32x32" href="/favicon.png">
+<link rel="apple-touch-icon" href="/icon-192.png">
 <style>
 :root{
   --bg:#0d0d0d;--sf:#161616;--sf2:#1f1f1f;--bd:#2a2a2a;
@@ -61,10 +74,17 @@ footer{
 .footer-sep{opacity:.3}
 
 /* ── LOBBY ── */
-#lobby-wrap{flex:1;display:flex;justify-content:center;align-items:center;padding:clamp(20px,4vh,44px) 16px;overflow:auto}
-#lobby{width:100%;max-width:980px;display:flex;flex-direction:column;align-items:center;justify-content:center;min-height:min(78vh,760px)}
+#lobby-wrap{flex:1;display:flex;flex-direction:column;justify-content:flex-start;align-items:center;padding:clamp(20px,4vh,44px) 16px;overflow:auto}
+#lobby{flex-shrink:0;width:100%;max-width:980px;display:flex;flex-direction:column;align-items:center;justify-content:center;min-height:min(78vh,760px)}
 .l-title{font-family:var(--serif);font-size:2.4rem;font-weight:300;letter-spacing:-1.5px;margin-bottom:2px;text-align:center}
 .l-title em{font-style:italic;color:var(--gold)}
+.l-kicker{display:block;font-family:var(--mono);font-size:.8rem;font-weight:400;letter-spacing:.02em;color:var(--tx);margin:6px 0 2px}
+#about{width:100%;max-width:640px;flex-shrink:0;border-top:1px solid var(--bd);margin-top:28px;padding-top:8px;font-size:.74rem;line-height:1.75;color:#9a9a90}
+#about h2{font-family:var(--serif);font-size:1.15rem;font-weight:600;color:var(--tx);margin:20px 0 6px}
+#about h3{font-size:.76rem;color:var(--tx);margin:12px 0 2px}
+#about ol{padding-left:20px}
+#about strong{color:var(--tx)}
+#about a{color:var(--gold)}
 .l-sub{font-size:.72rem;color:var(--mt);margin-bottom:20px;letter-spacing:.05em;text-align:center}
 .cards{display:grid;grid-template-columns:repeat(3,1fr);gap:8px;width:100%;margin-bottom:16px}
 .card{background:var(--sf);border:1px solid var(--bd);border-radius:var(--r);padding:14px 10px;cursor:pointer;transition:border-color .15s,background .15s;text-align:center}
@@ -127,7 +147,7 @@ footer{
 }
 
 @media(max-width:720px){
-  #lobby-wrap{align-items:flex-start;padding:16px 10px}
+  #lobby-wrap{padding:16px 10px}
   #lobby{max-width:560px;min-height:auto;justify-content:flex-start;padding-top:8px}
   .mp-divider{display:flex;align-items:center;justify-content:center;min-height:16px}
   .cards{grid-template-columns:repeat(2,minmax(0,1fr));gap:7px}
@@ -320,7 +340,7 @@ tbody tr.last{outline:1px solid var(--gold);outline-offset:-1px}
 <!-- ══ LOBBY ══════════════════════════════════════════════════ -->
 <div id="lobby-wrap">
 <div id="lobby">
-  <p class="l-title">Trouvez le <em>mot secret</em></p>
+  <h1 class="l-title">Trouvez le <em>mot secret</em><span class="l-kicker">Le Cémantix multijoueur en ligne</span></h1>
   <p class="l-sub">proximité sémantique · temps réel · multijoueur</p>
   <div class="cards">
     <div class="card on" data-mode="race" onclick="selMode(this)">
@@ -374,6 +394,28 @@ tbody tr.last{outline:1px solid var(--gold);outline-offset:-1px}
     </div>
   </div>
 </div>
+<section id="about">
+  <h2>Un Cémantix à plusieurs</h2>
+  <p>Cémultix est un jeu de proximité sémantique inspiré de Cémantix, pensé pour jouer à plusieurs. Chaque mot proposé reçoit une température : plus son sens est proche du mot secret, plus vous chauffez.</p>
+  <h2>Comment jouer entre amis ?</h2>
+  <ol>
+    <li>Choisissez le mode Course ou Coopératif.</li>
+    <li>Entrez un pseudo et créez une partie de 2 à 8 joueurs.</li>
+    <li>Envoyez le lien d'invitation ou le code de la salle.</li>
+    <li>Proposez des mots jusqu'à trouver le mot secret.</li>
+  </ol>
+  <h2>Les modes de jeu</h2>
+  <p><strong>Course</strong> : même mot pour tous, le premier qui le trouve gagne.<br>
+  <strong>Coopératif</strong> : les propositions sont partagées et l'équipe cherche ensemble.<br>
+  <strong>Solo</strong> : un mot du jour, le même pour tout le monde.</p>
+  <h2>Questions fréquentes</h2>
+  <h3>Est-ce gratuit ?</h3>
+  <p>Oui, sans inscription et sans publicité.</p>
+  <h3>Peut-on jouer sur téléphone ?</h3>
+  <p>Oui, tout se passe dans le navigateur, sans application à installer.</p>
+  <h3>Est-ce le Cémantix officiel ?</h3>
+  <p>Non. Cémultix est un projet indépendant et open source. Le jeu original se trouve sur <a href="https://cemantix.certitudes.org" rel="noopener" target="_blank">cemantix.certitudes.org</a>.</p>
+</section>
 </div>
 
 <!-- ══ GAME ════════════════════════════════════════════════════ -->
@@ -499,7 +541,7 @@ tbody tr.last{outline:1px solid var(--gold);outline-offset:-1px}
     <p><strong>Éditeur</strong><br>Cémultix est un projet personnel open-source développé par txrmsconditions et DyaZz. Ce site n'est pas une entité commerciale.</p>
     <p><strong>Données collectées</strong><br>Cémultix ne collecte aucune donnée personnelle identifiable. Aucun compte, adresse e-mail ou nom réel n'est requis. En mode solo, un identifiant anonyme et votre partie du jour sont enregistrés dans le stockage local de votre navigateur. L'identifiant ne contient aucune information personnelle et sert à établir le classement quotidien.</p>
     <p><strong>Cloudflare</strong><br>Ce site est intégralement hébergé sur l'infrastructure de Cloudflare, Inc. (Workers, Pages, KV, D1). Cloudflare peut collecter des données techniques à des fins de sécurité et de performance, notamment l'adresse IP et les journaux de requêtes. Ces données sont traitées conformément à la politique de confidentialité de Cloudflare : <a href="https://cloudflare.com/privacypolicy" target="_blank" rel="noopener" style="color:var(--gold)">cloudflare.com/privacypolicy</a>.</p>
-    <p><strong>Analytics</strong><br>Cémultix utilise Cloudflare Pages Analytics pour mesurer l'audience de manière anonyme, sans utiliser de cookies ni collecter de données personnelles. Aucun autre outil de tracking tiers n'est utilisé (pas de Google Analytics, pas de pixels publicitaires).</p>
+    <p><strong>Analytics</strong><br>Cémultix compte aussi, par jour et sans lien avec les joueurs, le nombre de parties lancées et gagnées. Il utilise Cloudflare Pages Analytics pour mesurer l'audience de manière anonyme, sans utiliser de cookies ni collecter de données personnelles. Aucun autre outil de tracking tiers n'est utilisé (pas de Google Analytics, pas de pixels publicitaires).</p>
     <p><strong>Pseudonymes</strong><br>Les pseudonymes entrés lors d'une partie multijoueur sont temporairement stockés dans la mémoire du serveur le temps de la partie, puis supprimés automatiquement après 20 minutes d'inactivité. Ils ne sont pas conservés de façon permanente.</p>
     <p><strong>Scores</strong><br>En mode solo, votre score (pseudonyme + nombre d'essais + date) peut être enregistré dans notre base de données pour le classement quotidien. Ces données sont anonymes et ne permettent pas d'identifier un joueur.</p>
     <p><strong>Open source</strong><br>Le code source complet de Cémultix est disponible sur GitHub. Vous pouvez à tout moment vérifier exactement quelles données sont traitées.</p>
