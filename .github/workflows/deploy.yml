@@ -43,4 +43,11 @@ jobs:
         run: npx wrangler deploy
       - name: Deploy site (Pages)
         if: steps.token.outputs.present
-        run: npx wrangler pages deploy ../frontend --project-name cemultix --branch main
+        # The Pages project's production branch is not necessarily "main":
+        # deploying to any other name only creates a preview.
+        run: |
+          BRANCH=$(curl -sf -H "Authorization: Bearer $CLOUDFLARE_API_TOKEN" \
+            "https://api.cloudflare.com/client/v4/accounts/$CLOUDFLARE_ACCOUNT_ID/pages/projects/cemultix" \
+            | jq -er .result.production_branch)
+          echo "::notice::Pages production branch: $BRANCH"
+          npx wrangler pages deploy ../frontend --project-name cemultix --branch "$BRANCH"
