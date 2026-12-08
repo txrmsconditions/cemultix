@@ -28,7 +28,8 @@ Site
 - A deleted room looked alive forever.
 - Wrong timer on devices with a wrong clock.
 - Players and live feed were invisible on phones.
-- Reloading lost the solo game.
+- Reloading lost the solo game, or dropped you from a room.
+- `GUIDE.txt` and `README.md` were outdated.
 - The share function had no button.
 - Visitor analytics were blocked by the security headers.
 
@@ -40,10 +41,9 @@ API
 
 - No real identity: someone with the room code can send requests under your name.
 - Solo try count and the solo hint delay are trusted from the browser.
-- Reloading during a room game drops you; rejoining takes 20 seconds.
 - Rate limits are per server instance, so they are approximate.
 - `pipeline/secrets.txt` is public, has about 50 duplicates, and `os` is ignored (too short).
-- `GUIDE.txt` and parts of `README.md` are outdated.
+- Closing a tab (not reloading) and coming back under the same name takes 20 seconds.
 
 ## Not like Cémantix yet
 

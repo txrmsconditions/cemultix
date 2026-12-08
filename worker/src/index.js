@@ -309,7 +309,10 @@ async function route(req, env, url, ip) {
       const body = await readBody(req);
       const username = requireName(body);
 
-      if (action !== 'guess') return relay(await roomFetch(env, code, `/${action}`, { username }));
+      if (action !== 'guess') {
+        const pid = /^[a-f0-9-]{16,64}$/.test(body.pid) ? body.pid : undefined;
+        return relay(await roomFetch(env, code, `/${action}`, { username, pid }));
+      }
 
       const word = await validateWord(env, body.word);
       const secretR = await roomFetch(env, code, '/secret');

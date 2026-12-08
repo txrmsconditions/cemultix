@@ -156,14 +156,23 @@ export class RoomDO {
 
     if (!await this.load()) return ok({ error: 'Salle introuvable' }, 404);
     const now = Date.now();
-    const { username } = body;
+    const { username, pid } = body;
+    // pseudo → identifiant d'onglet, pour reconnaître un joueur qui recharge la page
+    this.room.members ||= {};
 
     if (p === '/join') {
-      if (this.room.finished) return ok({ error: 'Partie terminée' }, 403);
+      const returning = !!pid && this.room.members[username] === pid;
+      if (this.room.finished && !returning) return ok({ error: 'Partie terminée' }, 403);
       this.prunePlayers();
-      if (this.player(username)) return ok({ error: 'Pseudo déjà pris dans cette salle' }, 409);
-      if (this.isFull()) return ok({ error: 'Salle pleine' }, 403);
-      this.room.players.push({ username, lastSeen: now });
+      let pl = this.player(username);
+      if (pl && !returning) return ok({ error: 'Pseudo déjà pris dans cette salle' }, 409);
+      if (!pl) {
+        if (this.isFull()) return ok({ error: 'Salle pleine' }, 403);
+        pl = { username };
+        this.room.players.push(pl);
+        this.room.members[username] = pid;
+      }
+      pl.lastSeen = now;
       await this.save();
       await this.scheduleCleanup(IDLE_MS);
       return ok({
@@ -179,6 +188,7 @@ export class RoomDO {
         if (this.isFull()) return ok({ error: 'Salle pleine' }, 403);
         pl = { username };
         this.room.players.push(pl);
+        this.room.members[username] = pid;
         changed = true;
       }
       pl.lastSeen = now;

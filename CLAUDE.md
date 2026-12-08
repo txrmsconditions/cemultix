@@ -11,4 +11,8 @@ Multiplayer French word-proximity game, live at https://cemultix.games.
 
 Push to `main`. `.github/workflows/deploy.yml` deploys both the Worker and the site.
 Do not edit in the Cloudflare dashboard or run manual deploys, or GitHub and prod drift apart.
-`GUIDE.txt` is the original first-time setup and has outdated names.
+
+## Local
+
+`npm --prefix worker run seed` once (fake data, secret word `maison`), then the `api` and `site`
+servers from `.claude/launch.json`. Details in `GUIDE.txt`. Open bugs in `BUGS.md`.

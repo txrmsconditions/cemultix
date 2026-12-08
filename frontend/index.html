@@ -584,6 +584,20 @@ function playerId(){
   return id;
 }
 
+/* Partie en cours, gardée par onglet : un rechargement la reprend */
+const tab={
+  get(){try{return JSON.parse(sessionStorage.getItem('cemultix_game'))}catch{return null}},
+  set(v){try{v?sessionStorage.setItem('cemultix_game',JSON.stringify(v)):sessionStorage.removeItem('cemultix_game')}catch{}},
+};
+function tabId(){
+  try{
+    let id=sessionStorage.getItem('cemultix_tab');
+    if(!id){id=crypto.randomUUID();sessionStorage.setItem('cemultix_tab',id);}
+    return id;
+  }catch{return undefined}
+}
+const me=()=>({username:S.user,pid:tabId()});
+
 async function api(path,body){
   const r=await fetch(`${API}${path}`,body
     ?{method:'POST',headers:{'Content-Type':'application/json'},credentials:'include',body:JSON.stringify(body)}
@@ -703,7 +717,7 @@ async function onHintAction(){
   if(solo&&!await askHintConfirm())return;
   S.hint.loading=true;updateHintUi();
   try{
-    const {ok,data:d}=solo?await api('/api/hint/solo'):await api(`/api/room/${room}/hint/propose`,{username:S.user});
+    const {ok,data:d}=solo?await api('/api/hint/solo'):await api(`/api/room/${room}/hint/propose`,me());
     if(S.room!==room)return;
     if(!ok)throw new Error(d.error||'Action impossible');
     if(solo){
@@ -754,7 +768,7 @@ const joinRoom=()=>lobbyAction(async()=>{
   const c=$('jcode').value.trim().toUpperCase();
   if(!u)throw new Error('Entrez un pseudo');
   if(!/^[A-Z0-9]{4,8}$/.test(c))throw new Error('Entrez un code valide');
-  const {ok,data:d}=await api(`/api/room/${c}/join`,{username:u});
+  const {ok,data:d}=await api(`/api/room/${c}/join`,{username:u,pid:tabId()});
   if(!ok)throw new Error(d.error||'Salle introuvable');
   S.user=u;S.room=c;S.mode=d.mode;enterGame(d);
 });
@@ -766,6 +780,12 @@ window.addEventListener('DOMContentLoaded',()=>{
   onEnter('uname2',joinRoom);
   onEnter('jcode',joinRoom);
   const rc=new URLSearchParams(location.search).get('room');
+  const game=tab.get();
+  if(game&&(!rc||rc.toUpperCase()===game.room)){
+    history.replaceState(null,'',location.pathname+location.hash);
+    resumeGame(game);
+    return;
+  }
   if(rc){
     $('jcode').value=rc.toUpperCase();
     $('uname').focus();
@@ -773,6 +793,20 @@ window.addEventListener('DOMContentLoaded',()=>{
     toast(`Code ${rc.toUpperCase()} pré-rempli — entrez votre pseudo`);
     history.replaceState(null,'',location.pathname+location.hash);
   }
+});
+
+const resumeGame=game=>lobbyAction(async()=>{
+  if(game.room==='SOLO'){
+    selMode(document.querySelector('[data-mode="solo"]'));
+    return initSolo();
+  }
+  const {ok,status,data:d}=await api(`/api/room/${game.room}/join`,{username:game.user,pid:tabId()});
+  if(!ok){
+    if(status<500&&status!==429)tab.set(null); // salle disparue ou place prise
+    throw new Error(d.error||'Impossible de revenir dans la salle');
+  }
+  S.user=game.user;S.room=game.room;S.mode=d.mode;
+  enterGame(d);
 });
 
 /* ── ENTER GAME ───────────────────────────────────────────────── */
@@ -790,7 +824,10 @@ function showGame(){
 }
 
 function enterGame(d){
+  tab.set({room:S.room,user:S.user});
   showGame();
+  S.tries=d.players.find(p=>p.username===S.user)?.tries||0;
+  $('stries').textContent=S.tries;
   syncClock(d);
   startGameClock(toLocal(d.gameStartedAt));
   applyHintState(serverHint(d.hint));
@@ -810,6 +847,7 @@ async function initSolo(){
   const saved=store.get('cemultix_solo');
   S.solo=saved&&saved.date===d.date?saved:{date:d.date,startedAt:Date.now(),guesses:[],result:null,hint:null};
   showGame();
+  tab.set({room:'SOLO'});
   $('dayinfo').textContent=[
     `Mot du jour n°${d.wordNumber}`,
     d.solvers?`trouvé par ${d.solvers} joueur${d.solvers>1?'s':''}`:'',
@@ -845,7 +883,7 @@ async function sendHeartbeat(){
   if(!inRoom())return;
   const room=S.room;
   try{
-    const {status,data}=await api(`/api/room/${room}/heartbeat`,{username:S.user});
+    const {status,data}=await api(`/api/room/${room}/heartbeat`,me());
     if(S.room===room&&status===403){toast(data.error,'err');goHome();}
   }catch{}
 }
@@ -859,6 +897,7 @@ async function pollState(){
     const {ok,status,data:d}=await api(`/api/room/${room}/state?since=${S.lastPollTs}&user=${encodeURIComponent(S.user)}`);
     if(S.room!==room)return; // réponse d'une salle qu'on a quittée
     if(status===404){
+      tab.set(null);
       stopPoll();stopGameClock();lockInput('Salle expirée');
       toast('Cette salle n\'existe plus','err');
       return;
@@ -1069,6 +1108,7 @@ function showWinnerEvent(evt){
 
 /* ── NAVIGATION ───────────────────────────────────────────────── */
 function goHome(){
+  tab.set(null);
   stopPoll();
   stopGameClock();
   closeHintConfirm(false);

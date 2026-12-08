@@ -1,4 +1,8 @@
 {
+  "scripts": {
+    "seed": "node ../dev/seed.mjs && wrangler kv bulk put .wrangler/dev-data/kv.json --binding=KV --local && wrangler d1 execute cemantix-db --local --file=schema.sql",
+    "dev": "wrangler dev --local --port 8787"
+  },
   "devDependencies": {
     "wrangler": "^4.171.1"
   }

@@ -1,6 +1,6 @@
 # Cémultix
 
-**Cémultix** est un clone multijoueur entièrement vibe-codé de [Cémantix](https://cemantix.certitudes.org), le jeu de proximité sémantique en français. Trouvez le mot secret en proposant des mots — plus votre proposition est sémantiquement proche, plus votre score est élevé.
+**Cémultix** est un jeu de proximité sémantique en français, inspiré de [Cémantix](https://cemantix.certitudes.org) et jouable à plusieurs. Entièrement vibe-codé, toujours en bêta.
 
 🎮 **[cemultix.games](https://cemultix.games)**
 
@@ -11,60 +11,76 @@
 | Mode | Description |
 |---|---|
 | 🧘 Solo | Un mot secret par jour, commun à tous |
-| ⚡ Course | Mot aléatoire par salle — premier à trouver gagne |
+| ⚡ Course | Mot aléatoire par salle, le premier à trouver gagne |
 | 🤝 Coopératif | Propositions partagées entre tous les joueurs |
 
-## Stack technique
+## Score
 
-- **Frontend** — HTML/CSS/JS vanilla, Cloudflare Pages
-- **Backend** — Cloudflare Workers (API REST)
-- **Temps réel** — Cloudflare Durable Objects (polling 1.5s)
-- **Stockage** — Cloudflare KV (voisins sémantiques + wordlist) + D1 SQLite (scores)
-- **Modèle** — [frWac](https://embeddings.net) de Jean-Philippe Fauconnier (Word2Vec, ~1 milliard de mots français)
+Les 1000 mots les plus proches du mot secret ont une progression de 1 à 1000 ‰.
+
+| Progression | |
+|---|---|
+| 1000 ‰ | 🥳 trouvé |
+| 999 ‰ | 😱 |
+| 990 à 998 ‰ | 🔥 |
+| 900 à 989 ‰ | 🥵 |
+| 1 à 899 ‰ | 😎 |
+| hors du top 1000 (avec le rang) | 🥶 |
+| absent de la liste des voisins | 🧊 |
+
+- Solo : le classement du jour suit l'ordre d'arrivée, pas le nombre d'essais.
+- Une fois le mot trouvé, les 20 mots les plus proches sont affichés.
+- Indice (catégorie du mot) après 1 min 30 ; en salle, plus de 2/3 des joueurs doivent voter oui.
+
+Contrairement à Cémantix, il n'y a pas encore de température en °C.
+
+## Stack
+
+- **Site** : un seul fichier HTML/CSS/JS, Cloudflare Pages
+- **API** : Cloudflare Workers
+- **Salles** : Cloudflare Durable Objects (le navigateur interroge toutes les 1,5 s)
+- **Données** : Cloudflare KV (mots et voisins) et D1 (scores solo)
+- **Modèle** : frWac de [Jean-Philippe Fauconnier](https://fauconnier.github.io/#data), traité à l'avance
 
 ## Structure
 
 ```
-cemultix/
-├── frontend/
-│   ├── index.html       # Interface complète (HTML + CSS + JS)
-│   ├── favicon.svg
-│   └── _headers         # Headers de sécurité Cloudflare Pages
-├── worker/
-│   ├── src/
-│   │   ├── index.js     # API REST (routes, validation, proximité)
-│   │   └── room.js      # Durable Object (état des salles, alarms)
-│   ├── wrangler.toml    # Configuration Cloudflare
-│   └── schema.sql       # Schéma D1
-└── pipeline/
-    ├── pipeline.py      # Génération des voisins sémantiques
-    └── secrets.txt      # Liste des mots secrets (~1000 mots)
+frontend/        index.html (toute l'interface), favicon.png, _headers
+worker/          src/index.js (API), src/room.js (salles), wrangler.toml, schema.sql
+pipeline/        pipeline.py (calcul des voisins), secrets.txt (mots secrets)
+dev/             fausses données et serveur pour jouer en local
 ```
 
-## Déployer soi-même
+## Lancer en local
 
-### Prérequis
-
-- [Wrangler CLI](https://developers.cloudflare.com/workers/wrangler/) : `npm install -g wrangler`
-- Python 3.11 : `py -3.11 -m pip install gensim tqdm`
-- Un compte [Cloudflare](https://cloudflare.com) (le plan gratuit suffit pour commencer)
-
-### 1. Télécharger le modèle
-
-Le modèle Word2Vec n'est pas inclus dans ce dépôt. Téléchargez-le depuis le site de [Fauconnier](https://fauconnier.github.io/#data).
+Avec Node.js 22 ou plus :
 
 ```bash
-cd pipeline/
-curl -L https://embeddings.net/embeddings/frWac_no_postag_no_phrase_500_skip_cut100.bin -o frWac.bin
+npm --prefix worker install
+npm --prefix worker run seed     # une seule fois, mot secret : maison
+npm --prefix worker run dev      # API, port 8787
+node dev/serve.mjs               # site, port 3000 (dans un second terminal)
 ```
 
-### 2. Générer les données sémantiques
+La mise en prod, la génération des données et les problèmes courants sont décrits dans [GUIDE.txt](GUIDE.txt).
 
-```bash
-py -3.11 pipeline.py --model frWac.bin --secrets secrets.txt --out kv_data --top-n 10000
-```
+## Héberger sa propre copie
 
-Si le fichier bulk généré est trop gros pour wrangler, découpez-le :
+1. Créer les ressources, depuis `worker/` :
+   ```bash
+   npx wrangler login
+   npx wrangler kv namespace create KV
+   npx wrangler d1 create cemantix-db
+   ```
+2. Reporter les deux identifiants dans `worker/wrangler.toml`.
+3. Créer la table : `npx wrangler d1 execute cemantix-db --remote --file=schema.sql`
+4. Générer et envoyer les données (voir [GUIDE.txt](GUIDE.txt)).
+5. Ajouter la clé admin : `npx wrangler secret put ADMIN_KEY`
+6. Remplacer l'adresse de l'API dans `frontend/index.html` et les origines autorisées dans `worker/src/index.js`.
+7. Déployer : `npx wrangler deploy`, puis `npx wrangler pages deploy ../frontend --project-name VOTRE_PROJET`
+8. Dans `.github/workflows/deploy.yml`, mettre votre identifiant de compte et votre nom de projet.
+
+Si un fichier de voisins est trop gros pour wrangler, le découper :
 
 ```python
 import json
@@ -74,67 +90,32 @@ for i in range(0, len(data), 500):
     Path(f'kv_data/bulk/chunk_{i//500}.json').write_text(json.dumps(data[i:i+500]))
 ```
 
-### 3. Créer les ressources Cloudflare
+Envoyer ensuite les `chunk_*.json` et non `bulk_0.json`.
 
-```bash
-wrangler login
-wrangler kv namespace create KV        # notez l'ID retourné
-wrangler d1 create cemantix-db         # notez l'ID retourné
-```
+## API
 
-Mettez les IDs dans `worker/wrangler.toml`, puis créez les tables :
-
-```bash
-cd worker/
-wrangler d1 execute cemantix-db --remote --file=schema.sql
-```
-
-### 4. Uploader les données KV
-
-```bash
-# Depuis worker/
-wrangler kv key put --remote --binding=KV "secrets"  --path="../pipeline/kv_data/secrets.json"
-wrangler kv key put --remote --binding=KV "wordlist" --path="../pipeline/kv_data/wordlist.json"
-
-# Voisins (chunks si nécessaire)
-Get-ChildItem ..\pipeline\kv_data\bulk -Filter "chunk_*.json" | ForEach-Object {
-    wrangler kv bulk put --remote --binding=KV $_.FullName
-}
-```
-
-### 5. Déployer
-
-```bash
-# Ajouter la clé admin en secret (ne jamais la mettre dans wrangler.toml)
-wrangler secret put ADMIN_KEY
-
-# Déployer le Worker
-cd worker/
-wrangler deploy
-
-# Mettre à jour l'URL de l'API dans frontend/index.html, puis déployer
-wrangler pages deploy ../frontend --project-name cemultix
-```
-
-### Routes admin
-
-```
-GET /admin/daily?key=ADMIN_KEY          → mot secret du jour
-GET /admin/room/:code?key=ADMIN_KEY     → mot secret d'une salle
-```
-
-## Modèle sémantique
-
-Les scores sont calculés à partir des embeddings **frWac** de [Jean-Philippe Fauconnier](https://fauconnier.github.io/#data), entraînés sur le corpus FrWaC. Le score reflète la similarité cosinus entre les vecteurs de deux mots — deux mots proches apparaissent fréquemment dans les mêmes contextes, pas nécessairement avec le même sens.
-
-Le modèle n'est pas redistribué dans ce dépôt.
+| Route | Rôle |
+|---|---|
+| `GET /health` | état |
+| `GET /api/daily` | numéro du jour, nombre de joueurs ayant trouvé, mot d'hier |
+| `POST /api/guess` | essai solo |
+| `GET /api/hint/solo` | catégorie du mot du jour |
+| `GET /api/leaderboard` | 20 premiers du jour |
+| `POST /api/room` | créer une salle |
+| `POST /api/room/:code/join` | rejoindre ou revenir |
+| `POST /api/room/:code/heartbeat` | signaler sa présence |
+| `GET /api/room/:code/state` | nouveautés de la salle |
+| `POST /api/room/:code/guess` | essai en salle |
+| `POST /api/room/:code/hint/propose` | proposer ou voter un indice |
+| `GET /admin/daily?key=…`, `GET /admin/room/:code?key=…` | mot secret (clé admin) |
 
 ## Inspiré de
-- [Cémantix](https://cemantix.certitudes.org) par Étienne Papegnies  
-- [Semantle](https://gitlab.com/ebernstein/semantle) par Elliott Bernstein (GPLv3)
+
+- [Cémantix](https://cemantix.certitudes.org) par enigmatix
+- [Semantle](https://semantle.com) par David Turner
 
 *Cémultix est une implémentation indépendante. Aucun code de ces projets n'a été réutilisé.*
 
 ## Licence
 
-AGPL-3.0 — voir [LICENSE](LICENSE)
+AGPL-3.0, voir [LICENSE](LICENSE)
