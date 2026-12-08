@@ -61,13 +61,13 @@ async function readBody(req) {
 }
 
 // ── Rate limit (un compteur par type d'action) ────────────────
-const rl = new Map();
-function rateLimit(bucket, ip, max, ms = 60000) {
-  const now = Date.now();
-  const key = `${bucket}:${ip}`;
-  let e = rl.get(key);
-  if (!e || now > e.reset) { e = { count: 0, reset: now + ms }; rl.set(key, e); }
-  if (++e.count > max) throw new HttpError(429, 'Trop de requêtes, patientez un peu');
+// Cloudflare's native per-account Rate Limiting bindings (see wrangler.toml):
+// durable across isolates and Cloudflare locations, unlike an in-memory Map,
+// which reset on every cold start and gave no real cap under real traffic.
+async function rateLimit(binding, ip) {
+  if (!binding) return; // local dev without the binding configured
+  const { success } = await binding.limit({ key: ip });
+  if (!success) throw new HttpError(429, 'Trop de requêtes, patientez un peu');
 }
 
 // ── Identifiant anonyme du joueur solo ────────────────────────
@@ -267,7 +267,7 @@ async function route(req, env, url, ip) {
 
   // POST /api/guess — solo, mot du jour
   if (p === '/api/guess' && m === 'POST') {
-    rateLimit('guess', ip, 90);
+    await rateLimit(env.GUESS_RL, ip);
     const body = await readBody(req);
     const word = await validateWord(env, body.word);
     const daily = await getDailyWord(env);
@@ -286,7 +286,7 @@ async function route(req, env, url, ip) {
 
   // POST /api/room
   if (p === '/api/room' && m === 'POST') {
-    rateLimit('create', ip, 10);
+    await rateLimit(env.ROOM_CREATE_RL, ip);
     const body = await readBody(req);
     requireName(body);
     const mode = body.mode === 'coop' ? 'coop' : 'race';
@@ -319,8 +319,8 @@ async function route(req, env, url, ip) {
     }
 
     if (m === 'POST') {
-      if (action === 'join') rateLimit('join', ip, 30);
-      if (action === 'guess') rateLimit('guess', ip, 90);
+      if (action === 'join') await rateLimit(env.JOIN_RL, ip);
+      if (action === 'guess') await rateLimit(env.GUESS_RL, ip);
       const body = await readBody(req);
       const username = requireName(body);
 

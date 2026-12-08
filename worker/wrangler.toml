@@ -23,3 +23,28 @@ new_sqlite_classes = ["RoomDO"]
 
 [vars]
 ENVIRONMENT = "production"
+
+# Native Workers Rate Limiting (per-IP, approximate per-colo, durable across
+# isolates). Replaces the old in-memory Map in worker/src/index.js, which
+# reset on every cold start and gave no real cap under real traffic. Limits
+# match the previous in-code values.
+[[ratelimits]]
+name = "GUESS_RL"
+namespace_id = "1001"
+  [ratelimits.simple]
+  limit = 90
+  period = 60
+
+[[ratelimits]]
+name = "ROOM_CREATE_RL"
+namespace_id = "1002"
+  [ratelimits.simple]
+  limit = 10
+  period = 60
+
+[[ratelimits]]
+name = "JOIN_RL"
+namespace_id = "1003"
+  [ratelimits.simple]
+  limit = 30
+  period = 60
